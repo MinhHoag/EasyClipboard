@@ -480,7 +480,7 @@ internal sealed class MainWindow : Form
             themes.Controls.Add(option);
         }
         customizePage.Controls.Add(themes, 0, 1);
-        customizePage.Controls.Add(new Label { Text = "Edges", Font = titleFont, AutoSize = true, ForeColor = TextColor, Margin = new Padding(0, 0, 0, 4) }, 0, 2);
+        customizePage.Controls.Add(new Label { Text = "Frame", Font = titleFont, AutoSize = true, ForeColor = TextColor, Margin = new Padding(0, 0, 0, 4) }, 0, 2);
         customizePage.Controls.Add(new Label { Text = "Decorate the sides and bottom of the window.", AutoSize = true, ForeColor = DisabledText, Margin = new Padding(0, 0, 0, 12) }, 0, 3);
         var edgeTiles = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, BackColor = CalendarView.Page, Margin = Padding.Empty }; // wraps onto new rows as more styles are added
         foreach (var style in EdgeArt.Styles)
@@ -490,7 +490,7 @@ internal sealed class MainWindow : Form
             {
                 try { LocalFiles.Write(edgeFile, System.Text.Encoding.UTF8.GetBytes(style)); }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-                { _status.Text = "Couldn't save the edge style."; return; }
+                { _status.Text = "Couldn't save the frame style."; return; }
                 edgeStyle = style;
                 foreach (EdgeTile other in edgeTiles.Controls) other.Selected = other == tile;
                 layout.Invalidate();
