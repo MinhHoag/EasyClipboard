@@ -1,138 +1,117 @@
-# Set up your iPhone
+# Set up EasyClipboard
 
-Three Shortcuts connect your iPhone to EasyClipboard. Install them **in this order**.
+Everything you need, in order: EasyClipboard and Tailscale on your PC, Tailscale on your iPhone, three Shortcuts, then one scan to pair them.
 
-**Time:** about 10 minutes · **Before you start:** finish [Set up Tailscale](tailscale-setup.md).
+Each step says where it happens: **On your PC**, **On your iPhone**, or both. On iPhone steps, scan the QR code with the camera or tap the link.
 
-<p align="center"><img src="images/setup-steps.svg" width="780" alt="Six steps: 1 turn on Taildrop in the Tailscale admin console, 2 show the setup code on the PC, 3 install First time Setup on the iPhone and scan the code, 4 install ECSend, 5 install ECReceive, 6 test it."></p>
-
-> [!IMPORTANT]
-> **Tap "Always Allow" on first run.** The first time each Shortcut reads your clipboard, pastes, sends to your PC or saves your info, iPhone asks for permission. Almost every step asks once. Tap **Always Allow** each time. If you tap **Allow Once**, it asks again on every run.
+<p align="center"><img src="images/setup-steps.svg" width="780" alt="Six steps: 1 install EasyClipboard on the PC, 2 Tailscale on the PC, 3 Tailscale on the iPhone, 4 install the three Shortcuts, 5 pair with Set up iPhone and First time Setup, 6 test it."></p>
 
 > [!IMPORTANT]
-> **Install "First time Setup" first.** ECSend and ECReceive use what it saves. If you install them first, your iPhone won't find it and the Shortcuts won't work.
-
-| Order | Shortcut | What it does | Install |
-| :---: | --- | --- | --- |
-| 1 | **First time Setup** | Picks your PC for Taildrop, scans the setup code, and keeps it all in one place | [Get Shortcut][settings] |
-| 2 | **ECSend** | Sends what you copied on iPhone to the PC | [Get Shortcut][push] |
-| 3 | **ECReceive** | Brings what you copied on the PC to your iPhone | [Get Shortcut][pull] |
+> **Tap "Always Allow" on first run.** The first time each Shortcut reads your clipboard, sends to your PC or saves your info, iPhone asks for permission. Tap **Always Allow** each time. With **Allow Once**, it asks again on every run.
 
 ---
 
-## Step 1. Turn on Taildrop
+## Step 1. Install EasyClipboard
 
-**Don't skip this.** Photos travel through Taildrop. Taildrop is still an alpha feature, so it's **off** until you opt in ([Tailscale's docs](https://tailscale.com/docs/features/taildrop#enable-taildrop-for-your-network)). If it's off, nothing tells you: photos just never arrive.
+**On your PC.**
 
-1. On any device, open the admin console's [General settings](https://console.tailscale.com/admin/settings/general) page.
-2. Turn on **Send Files**.
+1. Open the [latest release](https://github.com/MinhHoag/EasyClipboard/releases/latest).
+2. Under **Assets**, download **EasyClipboard.Desktop-win-Setup.exe** and open it. EasyClipboard installs and starts.
 
-<p align="center"><img src="images/guide/taildrop-send-files.svg" width="560" alt="Admin console with the Send Files setting turned on"></p>
+<p align="center"><img src="images/guide/pc-install-easyclipboard.svg" width="620" alt="The latest release page with the Setup file highlighted under Assets"></p>
 
-**Check it works:** on your iPhone, open a photo, tap **Share → Tailscale** (it may be under **More** the first time), and pick your PC. The photo should land in your PC's **Downloads** folder. If it doesn't, stop here and see [If something doesn't work](#if-something-doesnt-work).
+EasyClipboard checks for updates each time it opens and asks before installing one.
 
-<p align="center"><img src="images/guide/share-tailscale.svg" width="260" alt="iPhone share sheet with the Tailscale option highlighted"></p>
+## Step 2. Install Tailscale on your PC
 
-> [!TIP]
-> **"Tailscale is not running"?** Open the **Tailscale** app, wait until it says connected, then come back and share the photo again.
+**On your PC.** Tailscale is a free private network between your own devices. EasyClipboard sends your clipboard through it, so it works on any Wi-Fi or cellular.
 
-> [!NOTE]
-> Screenshot to add: the photo arriving in Downloads on the PC.
-<!-- SCREENSHOT: pc-taildrop-downloads.png -->
+1. Download Tailscale for Windows from [tailscale.com/download](https://tailscale.com/download) and install it.
+2. Sign in. Pick the account you'll also use on your iPhone (Google, Microsoft, Apple or GitHub).
+3. Click the Tailscale icon by the clock. It should say **Connected**.
 
-## Step 2. Show the setup code on your PC
+<p align="center"><img src="images/guide/pc-tailscale-tray.svg" width="620" alt="Tailscale in the Windows system tray showing Connected"></p>
 
-1. Open **EasyClipboard** on your PC.
-2. Pick your **Tailscale** address in the network list, then press the green **play** button. The dot under the name turns green.
-3. Click **Set up iPhone**. The QR code is at the bottom left. **Setup values** above it lists the same SendURL, ReceiveURL and Auth Key as text.
+## Step 3. Install Tailscale on your iPhone
 
-| Line | What it is |
-| :---: | --- |
-| 1 | `EasyClipboard-1`, so the Shortcut knows it scanned the right code |
-| 2 | **SendURL**: where ECSend sends things |
-| 3 | **ReceiveURL**: where ECReceive fetches from |
-| 4 | **Auth Key**: your pairing key, 64 characters, only 0–9 and A–F |
+**On your iPhone.**
 
-> [!TIP]
-> **"Tailscale is off" next to the network list?** Open **Tailscale** from the PC's system tray, connect it, then press the refresh button next to the list.
+<p align="center"><a href="https://apps.apple.com/us/app/tailscale/id1470499037"><img src="images/qr/tailscale-app.svg" width="230" alt="QR code for Tailscale on the App Store"></a></p>
 
-> [!NOTE]
-> Screenshot to add: Set up iPhone with the setup code at the bottom left.
-<!-- SCREENSHOT: pc-setup-code.png -->
+1. Scan the code, or [open Tailscale on the App Store](https://apps.apple.com/us/app/tailscale/id1470499037), and install it.
+2. Sign in with the **same account** as your PC.
+3. When iOS asks to add a VPN configuration, tap **Allow**.
+4. Turn Tailscale **on**. Your iPhone and your PC should both show a green dot.
 
-> [!CAUTION]
-> The setup code contains your pairing key, which works like a password for your clipboard. Don't post it or share a screenshot of it. If it gets out, click **Replace pairing key**; the old code stops working and a new one appears.
+<p align="center"><img src="images/guide/tailscale-connected.svg" width="260" alt="Tailscale app connected, with your iPhone and your PC listed"></p>
 
-## Step 3. Install First time Setup
+## Step 4. Install the three Shortcuts
 
-You run this once, on first use. It pairs your iPhone with your PC.
+**On your iPhone.** Install them **in this order**: ECSend and ECReceive read what First time Setup saves.
 
-1. Tap **[Get Shortcut][settings]** on your iPhone, then **Add Shortcut**.
-2. Run **First time Setup**. Each step below starts with the heading your iPhone shows.
-3. **Pick Your PC that installed EasyClipboard**: choose your PC. Taildrop also sends your photos there.
+<table align="center">
+<tr>
+<td align="center"><a href="https://www.icloud.com/shortcuts/d55a4ed64f664e96a8125cb40915aaa5"><img src="images/qr/first-time-setup.svg" width="200" alt="QR code for the First time Setup Shortcut"></a><br><b>1.</b> <a href="https://www.icloud.com/shortcuts/d55a4ed64f664e96a8125cb40915aaa5">First time Setup</a></td>
+<td align="center"><a href="https://www.icloud.com/shortcuts/69ad80f3be29405185001dcbfccc93ec"><img src="images/qr/ecsend.svg" width="200" alt="QR code for the ECSend Shortcut"></a><br><b>2.</b> <a href="https://www.icloud.com/shortcuts/69ad80f3be29405185001dcbfccc93ec">ECSend</a></td>
+<td align="center"><a href="https://www.icloud.com/shortcuts/19b847527a3542feac2368eebd63b911"><img src="images/qr/ecreceive.svg" width="200" alt="QR code for the ECReceive Shortcut"></a><br><b>3.</b> <a href="https://www.icloud.com/shortcuts/19b847527a3542feac2368eebd63b911">ECReceive</a></td>
+</tr>
+</table>
 
-<p align="center"><img src="images/guide/setup-pick-pc.svg" width="240" alt="Pick Your PC that installed EasyClipboard, with your PC highlighted"></p>
+For each one: scan the code or tap its name, then tap **Add Shortcut**.
 
-4. **Setup Instructions**: tap **OK**, then point the camera at the QR code in the **Set up iPhone** window on your PC.
+| Shortcut | What it does |
+| --- | --- |
+| **First time Setup** | Scans the code from your PC and saves the addresses and key, once |
+| **ECSend** | Sends what you copied on iPhone, text or a photo, to the PC |
+| **ECReceive** | Brings what you copied on the PC to your iPhone |
+
+## Step 5. Pair your iPhone with your PC
+
+**On your PC, then your iPhone.**
+
+**On your PC:** in EasyClipboard, pick your **Tailscale** address (1), press **play** (2), then click **Set up iPhone** (3). The dot under the name turns green.
+
+<p align="center"><img src="images/guide/pc-easyclipboard-setup.png" width="780" alt="EasyClipboard with the Tailscale address, the play button and Set up iPhone marked 1 to 3"></p>
+
+The **Set up your iPhone** window shows a QR code. **On your iPhone**, run **First time Setup** and scan it.
+
+<p align="center"><img src="images/guide/scan-pair.svg" width="740" alt="The PC's Set up your iPhone window showing the QR code, and the iPhone camera scanning it"></p>
+
+On your iPhone, each screen starts with the heading First time Setup shows:
+
+1. **Setup Instructions**: tap **OK**, then scan the code in **Set up your iPhone** on your PC.
 
 <p align="center"><img src="images/guide/setup-instructions.svg" width="240" alt="Setup Instructions asking you to scan the QR code, with OK highlighted"></p>
 
-5. **PC Name, SendURL, ReceiveURL, Auth Key**: check they match **Setup values** on your PC, then tap **Done**.
+2. **SendURL, ReceiveURL, AuthKey**: check they match **Setup values** on your PC, then tap **Done**.
 
 <p align="center"><img src="images/guide/setup-details.svg" width="240" alt="The values read from the QR code, with Done highlighted"></p>
 
-6. **Are these details correct?**: tap **Save**.
+3. **Are these details correct?**: tap **Save**.
 
 <p align="center"><img src="images/guide/setup-save.svg" width="240" alt="Are these details correct? with Save highlighted"></p>
 
-7. Tap **Always Allow** on any permission prompts.
+That's it. ECSend and ECReceive use these saved values from now on.
 
-That's it. ECSend and ECReceive use these saved values from now on, so you don't need to pick or scan again.
+> [!CAUTION]
+> The QR code contains your pairing key, which works like a password for your clipboard. Don't post it or share a screenshot of it. If it gets out, click **Replace pairing key** in **Set up your iPhone**, then run "First time Setup" again.
 
-> [!TIP]
-> **"Tailscale is not running"?** Open the **Tailscale** app, wait until it says connected, then come back and run "First time Setup" again.
-
-> [!NOTE]
-> Screenshot to add: First time Setup after a successful scan.
-<!-- SCREENSHOT: phone-settings-scan.png -->
-
-**Changed something on the PC?** If you revoke the key or your PC gets a new address, just run "First time Setup" again and scan the new code. You don't need to touch ECSend or ECReceive.
-
-## Step 4. Install ECSend
-
-> [!TIP]
-> It's easier if you open this page in GitHub mobile, or send yourself the [Shortcut links](#shortcut-links) at the end of this page.
-
-Tap **[Get Shortcut][push]**, then **Add Shortcut**. ECSend reads your values from "First time Setup" and sends photos through Taildrop, which is why that comes first.
-
-> [!TIP]
-> **"Tailscale is not running"?** Open the **Tailscale** app, wait until it says connected, then come back and run ECSend again.
-
-## Step 5. Install ECReceive
-
-> [!TIP]
-> It's easier if you open this page in GitHub mobile, or send yourself the [Shortcut links](#shortcut-links) at the end of this page.
-
-Tap **[Get Shortcut][pull]**, then **Add Shortcut**. ECReceive also reads your values from "First time Setup".
-
-> [!TIP]
-> **"Couldn't connect" or a timeout?** Tailscale on your iPhone is probably asleep. Open the **Tailscale** app, wait until it says connected, then come back and run ECReceive again.
-
-> [!NOTE]
-> ECReceive only works while **Let iPhone get this PC's clipboard** is on in EasyClipboard's Settings. It's on by default.
+**Changed something on the PC?** If you replace the key or your PC gets a new address, run "First time Setup" again and scan the new code. ECSend and ECReceive don't need changing.
 
 ## Step 6. Test it
+
+**On both.**
 
 <p align="center"><img src="images/guide/test-flow.svg" width="760" alt="Test: Send copies from iPhone to PC in four steps; Receive brings PC content back to the iPhone in four steps"></p>
 
 1. **Send:** copy some text on your iPhone, run **ECSend**, then press **Ctrl+V** on the PC.
-2. **Photos:** copy a photo and run ECSend. It arrives through Taildrop and lands on the PC clipboard.
+2. **Photos:** copy a photo and run ECSend. It lands on the PC clipboard the same way.
 3. **Receive:** copy something on the PC, run **ECReceive**, then paste on your iPhone.
 
 > [!TIP]
-> **"Tailscale is not running"?** Open the **Tailscale** app, wait until it says connected, then come back and run the Shortcut again.
+> **"Couldn't connect" or a timeout?** Tailscale on your iPhone is probably asleep. Open the **Tailscale** app, wait until it says connected, then run the Shortcut again.
 
-Done.
+Done. For full-size photos and any file, see [Taildrop in Handy extras](tips.md#full-size-photos-and-any-file-with-taildrop).
 
 ## Put it one tap away
 
@@ -218,19 +197,19 @@ For the Action button, the folder above is simpler. For a home screen icon or Ba
 
 | What you see | Try this |
 | --- | --- |
-| "The action could not run because Tailscale is not running" | Open the **Tailscale** app, make sure it's connected, then run the Shortcut again. Keeps happening? On iPhone go to **Settings → Tailscale** and turn on **Background App Refresh**. |
+| "Couldn't connect", a timeout, or "Tailscale is not running" | Open the **Tailscale** app on iPhone and wait until it says connected, then run the Shortcut again. Keeps happening? Go to **Settings → Tailscale** and turn on **Background App Refresh**. |
 | It keeps asking for permission | You tapped **Allow Once**. Run it again and tap **Always Allow**. |
-| "Couldn't connect" or a timeout | Is Tailscale on for both devices? Is EasyClipboard showing a green dot? |
+| Still can't connect | Is Tailscale **Connected** on both devices? Is EasyClipboard showing a green dot (press **play**)? |
 | "…does not match this running receiver's pairing key" | The saved key is old. Run "First time Setup" and scan the current setup code. |
 | "…this receiver expects 64" | Extra spaces or the word "Bearer" got pasted into the key. Paste only the 64-character code. |
-| ECSend or ECReceive asks you to pick a Shortcut | You installed them before "First time Setup". Install it, or reinstall in order. |
-| Photos don't arrive | Redo the photo check in Step 1. If that fails, **Send Files** is off or Tailscale isn't connected. If it works, run "First time Setup" again and pick the right PC. |
+| ECSend or ECReceive says it can't find your info | Run "First time Setup" and scan the code again. If you installed ECSend first, that's fine, just run First time Setup now. |
+| A big photo takes a while | It's converted and sent over your network. For full-size photos and other files, use [Taildrop](tips.md#full-size-photos-and-any-file-with-taildrop). |
 | "…turn on Let iPhone get this PC's clipboard" | In EasyClipboard's Settings, turn on **Let iPhone get this PC's clipboard**, and make sure it's receiving (green dot). |
 | You edited a Shortcut and now it's broken | Compare it with [Inside the Shortcuts](shortcut-structure.md), or reinstall it from the links below. |
 
 ### Shortcut links
 
-Send these to your phone, then install them in this order:
+Can't scan? Send these to your phone, then install them in this order:
 
 1. [First time Setup][settings]
 2. [ECSend][push]

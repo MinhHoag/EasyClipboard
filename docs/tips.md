@@ -1,14 +1,21 @@
 # Handy extras
 
-Once [your iPhone is set up](install.md), a few more things you can do.
+Once [EasyClipboard is set up](install.md), a few more things you can do.
 
 Looking for the Action button, Control Center, home screen icons or Back Tap? They're in the setup guide: [Put it one tap away](install.md#put-it-one-tap-away).
 
 ---
 
-## Send a file with Taildrop
+## Full-size photos and any file with Taildrop
 
-You don't need EasyClipboard for this. Taildrop is part of Tailscale.
+ECSend sends photos at a size that's quick to paste. For a full-size, sharp photo, or any other file, use **Taildrop**, which is part of Tailscale. You don't need EasyClipboard for this.
+
+**Turn it on once.** Taildrop is off until you opt in ([Tailscale's docs](https://tailscale.com/docs/features/taildrop#enable-taildrop-for-your-network)):
+
+1. On any device, open the admin console's [General settings](https://console.tailscale.com/admin/settings/general).
+2. Turn on **Send Files**.
+
+<p align="center"><img src="images/guide/taildrop-send-files.svg" width="560" alt="Admin console with the Send Files setting turned on"></p>
 
 **iPhone → PC**
 

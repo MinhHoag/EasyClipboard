@@ -5,8 +5,8 @@
 <p align="center">Copy on your iPhone, paste on your Windows PC. And back again.</p>
 
 <p align="center">
-  <a href="docs/tailscale-setup.md"><b>1. Set up Tailscale</b></a> ·
-  <a href="docs/install.md"><b>2. Set up your iPhone</b></a> ·
+  <a href="https://github.com/MinhHoag/EasyClipboard/releases/latest"><b>Download</b></a> ·
+  <a href="docs/install.md"><b>Set up EasyClipboard</b></a> ·
   <a href="docs/tips.md"><b>Handy extras</b></a>
 </p>
 
@@ -38,12 +38,13 @@
 
 | Step | What you do | Guide |
 | :---: | --- | --- |
-| 1 | Install EasyClipboard on your PC | [Latest release](https://github.com/MinhHoag/EasyClipboard/releases/latest): download and run **Setup** |
-| 2 | Install Tailscale on PC and iPhone, same account | [Set up Tailscale](docs/tailscale-setup.md) |
-| 3 | Turn on Taildrop, install three Shortcuts **in order**, scan the setup code | [Set up your iPhone](docs/install.md) |
-| 4 | Make it one tap: Action button, Control Center, home screen, Back Tap | [Put it one tap away](docs/install.md#put-it-one-tap-away) |
+| 1 | Install EasyClipboard on your PC | [Step 1](docs/install.md#step-1-install-easyclipboard) |
+| 2 | Install Tailscale on your PC and iPhone, same account | [Steps 2 and 3](docs/install.md#step-2-install-tailscale-on-your-pc) |
+| 3 | Scan to install three Shortcuts **in order** | [Step 4](docs/install.md#step-4-install-the-three-shortcuts) |
+| 4 | Click **Set up iPhone** on the PC and scan its code with "First time Setup" | [Step 5](docs/install.md#step-5-pair-your-iphone-with-your-pc) |
+| 5 | Make it one tap: Action button, Control Center, home screen, Back Tap | [Put it one tap away](docs/install.md#put-it-one-tap-away) |
 
-When you first open EasyClipboard, a short tour shows you where everything is, including which value goes into which Shortcut field. Rerun it any time from **Settings → Tour**.
+When you first open EasyClipboard, a short tour shows you where everything is. Rerun it any time from **Settings → Tour**.
 
 EasyClipboard checks for updates when it opens and asks before installing one.
 

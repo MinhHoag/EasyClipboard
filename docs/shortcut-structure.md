@@ -6,7 +6,7 @@ The quickest fix is often to delete the Shortcut and install it again from the [
 
 | Shortcut | What to check first |
 | --- | --- |
-| [First time Setup](#first-time-setup) | It picks your PC, then reads the QR code, then saves the values |
+| [First time Setup](#first-time-setup) | It scans the QR code, splits it into lines, then saves the values |
 | [ECSend](#ecsend) | It reads the saved values and sends the clipboard |
 | [ECReceive](#ecreceive) | It reads the saved values and copies the reply |
 
@@ -20,29 +20,29 @@ Pairs your iPhone with your PC once. ECSend and ECReceive use what it saves.
 
 The orange numbers mark the actions to check first:
 
-1. **Choose from Devices** lists your online Tailscale devices. The one you pick becomes **PC Name**, which ECSend uses to send photos with Taildrop.
-2. **Scan QR or barcode** reads the code in **Set up iPhone** on your PC.
+1. **Scan QR or barcode** reads the code in **Set up iPhone** on your PC.
+2. **Split by New Lines** breaks the code into its four lines.
 3. **If Item from List is not EasyClipboard-1** checks the first line, so a different QR code is rejected.
 4. **Items 2, 3 and 4** are SendURL, ReceiveURL and Auth Key, in that order.
-5. **Dictionary** and **Store as EasyClipboardInfo** save all four values. ECSend and ECReceive read them from there.
-6. **Create folder** makes the **EasyClipboard** folder in Files that ECSend saves photos into.
+5. **Dictionary** and **Store as EasyClipboardInfo** save the three values. ECSend and ECReceive read them from there.
 
 
 ## ECSend
 
-Copies your iPhone clipboard to the PC. Text goes straight to EasyClipboard; photos go through Taildrop.
+Copies your iPhone clipboard to the PC. Text and photos both go straight to EasyClipboard.
 
 <p align="center"><img src="images/guide/ecsend.svg" width="500" alt="ECSend, every action in order, with numbered marks on the actions that matter most"></p>
 
 The orange numbers mark the actions to check first:
 
-1. **Get EasyClipboardInfo** reads PC Name, Auth Key and SendURL, saved by "First time Setup".
-2. **Set name** uses the fixed name `EasyClipboard-temp-photo`, so the iPhone keeps one file instead of a pile.
-3. **Save** uses **If Result**, with **Ask Where to Save** off and **Overwrite If File Exists** on.
-4. **If Text is PC Name** finds your PC among your Tailscale devices.
-5. **Send** passes the saved photo to Taildrop. EasyClipboard imports it from Downloads.
-6. **Get contents of SendURL** posts the text as JSON (`version` 1, `transferId`, `contentType` `text/plain`, `text`) with the header `Authorization: Bearer <Auth Key>`. `transferId` must look like 8-4-4-4-12 hex characters.
-7. **ok**, **saved** and **clipboardUpdated** come back from the PC. If any is No, the Shortcut shows the reply.
+1. **Get EasyClipboardInfo** reads Auth Key and SendURL, saved by "First time Setup".
+2. **TransferID** is set once per run, so the PC can spot a repeat.
+3. **If File Extension is png** skips the conversion for photos that are already PNG.
+4. **Resize to width 2048** keeps big photos quick to send. Everything else is converted to PNG, because the PC only accepts PNG.
+5. **Get contents of SendURL** posts JSON with the header `Authorization: Bearer <Auth Key>`: `version` 1, `transferId`, then `contentType` `image/png` with `dataBase64` for a photo, or `text/plain` with `text` for text. `transferId` must look like 8-4-4-4-12 hex characters.
+6. **ok**, **saved** and **clipboardUpdated** come back from the PC. If any is No, the Shortcut shows the reply.
+
+For a full-size photo or any other file, see [Taildrop in Handy extras](tips.md#full-size-photos-and-any-file-with-taildrop).
 
 
 ## ECReceive
