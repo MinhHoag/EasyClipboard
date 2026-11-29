@@ -38,11 +38,18 @@
 
 About 10 minutes. You need your Windows PC, your iPhone and a free Tailscale account.
 
-### 1. Download
+<table>
+<tr>
+<td width="150" align="center"><h1>1</h1><b>Download</b></td>
+<td>
 
 Get **EasyClipboard.Desktop-win-Setup.exe** from the [latest release](https://github.com/MinhHoag/EasyClipboard/releases/latest), open it, and EasyClipboard installs and starts.
 
-### 2. Set up
+</td>
+</tr>
+<tr>
+<td width="150" align="center"><h1>2</h1><b>Set up</b></td>
+<td>
 
 Follow the **[setup guide](docs/install.md)**. It walks you through each step with pictures, and QR codes you scan with your iPhone:
 
@@ -52,9 +59,17 @@ Follow the **[setup guide](docs/install.md)**. It walks you through each step wi
 4. [Pair](docs/install.md#step-5-pair-your-iphone-with-your-pc): click **Set up iPhone** on the PC and scan its code with "First time Setup"
 5. [Test it](docs/install.md#step-6-test-it), then [put it one tap away](docs/install.md#put-it-one-tap-away) (Action button, Control Center, home screen, Back Tap)
 
-### 3. Handy extras
+</td>
+</tr>
+<tr>
+<td width="150" align="center"><h1>3</h1><b>Handy extras</b></td>
+<td>
 
 [Tips](docs/tips.md) for full-size photos and any file with Taildrop, and more.
+
+</td>
+</tr>
+</table>
 
 When you first open EasyClipboard, a short tour shows you where everything is. Rerun it any time from **Settings → Tour**.
 
