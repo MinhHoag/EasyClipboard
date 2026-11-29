@@ -111,7 +111,7 @@ That's it. ECSend and ECReceive use these saved values from now on.
 > [!TIP]
 > **"Couldn't connect" or a timeout?** Tailscale on your iPhone is probably asleep. Open the **Tailscale** app, wait until it says connected, then run the Shortcut again.
 
-Done. For full-size photos and any file, see [Taildrop in Handy extras](tips.md#full-size-photos-and-any-file-with-taildrop).
+Done. For full-size photos and any file, see [Taildrop below](#full-size-photos-and-any-file-with-taildrop).
 
 ## Put it one tap away
 
@@ -203,7 +203,7 @@ For the Action button, the folder above is simpler. For a home screen icon or Ba
 | "…does not match this running receiver's pairing key" | The saved key is old. Run "First time Setup" and scan the current setup code. |
 | "…this receiver expects 64" | Extra spaces or the word "Bearer" got pasted into the key. Paste only the 64-character code. |
 | ECSend or ECReceive says it can't find your info | Run "First time Setup" and scan the code again. If you installed ECSend first, that's fine, just run First time Setup now. |
-| A big photo takes a while | It's converted and sent over your network. For full-size photos and other files, use [Taildrop](tips.md#full-size-photos-and-any-file-with-taildrop). |
+| A big photo takes a while | It's converted and sent over your network. For full-size photos and other files, use [Taildrop](#full-size-photos-and-any-file-with-taildrop). |
 | "…turn on Let iPhone get this PC's clipboard" | In EasyClipboard's Settings, turn on **Let iPhone get this PC's clipboard**, and make sure it's receiving (green dot). |
 | You edited a Shortcut and now it's broken | Compare it with [Inside the Shortcuts](shortcut-structure.md), or reinstall it from the links below. |
 
@@ -214,6 +214,37 @@ Can't scan? Send these to your phone, then install them in this order:
 1. [First time Setup][settings]
 2. [ECSend][push]
 3. [ECReceive][pull]
+
+---
+
+## Handy extras
+
+### Full-size photos and any file with Taildrop
+
+ECSend sends photos at a size that's quick to paste. For a full-size, sharp photo, or any other file, use **Taildrop**, which is part of Tailscale. You don't need EasyClipboard for this.
+
+**Turn it on once.** Taildrop is off until you opt in ([Tailscale's docs](https://tailscale.com/docs/features/taildrop#enable-taildrop-for-your-network)):
+
+1. On any device, open the admin console's [General settings](https://console.tailscale.com/admin/settings/general).
+2. Turn on **Send Files**.
+
+<p align="center"><img src="images/guide/taildrop-send-files.svg" width="560" alt="Admin console with the Send Files setting turned on"></p>
+
+**iPhone → PC**
+
+1. Open the file or photo and tap **Share**.
+2. Choose **Tailscale** (it may be under **More** the first time), then your PC.
+3. It lands in the PC's **Downloads** folder.
+
+<p align="center"><img src="images/guide/share-tailscale.svg" width="240" alt="Share sheet with Tailscale highlighted"></p>
+
+**PC → iPhone**
+
+Right-click the file in File Explorer and choose **Send with Tailscale**, then pick your iPhone. A notification appears on the phone, and the file opens in the **Files** app.
+
+> [!NOTE]
+> Screenshot to add: the "Send with Tailscale" right-click menu on Windows.
+<!-- SCREENSHOT: pc-send-with-tailscale.png -->
 
 [settings]: https://www.icloud.com/shortcuts/d55a4ed64f664e96a8125cb40915aaa5
 [push]: https://www.icloud.com/shortcuts/69ad80f3be29405185001dcbfccc93ec
