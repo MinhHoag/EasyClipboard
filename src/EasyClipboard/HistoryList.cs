@@ -199,6 +199,13 @@ internal sealed class HistoryList : ScrollableControl
         if (clicked >= 0 && clicked < _rows.Count && _rows[clicked].Entry >= 0) SelectEntry(_rows[clicked].Entry);
     }
 
+    // The entry drawn at a point in this control, or null over a group heading or empty space.
+    public HistoryEntry? EntryAt(Point point)
+    {
+        var row = (Offset + point.Y) / RowHeight;
+        return point.Y >= 0 && row < _rows.Count && _rows[row].Entry >= 0 ? _entries[_rows[row].Entry] : null;
+    }
+
     public void Select(Guid id)
     {
         var index = _entries.FindIndex(entry => entry.Id == id);

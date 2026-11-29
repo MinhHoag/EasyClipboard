@@ -15,7 +15,7 @@ public sealed record HistoryEntry(Guid Id, DateTimeOffset ReceivedAt, string Lab
             var today = DateTime.Today;
             var week = CalendarView.StartOfWeek(today); // weeks start Monday, like the calendar
             var month = new DateTime(today.Year, today.Month, 1);
-            return day >= today ? "Today" : day == today.AddDays(-1) ? "Yesterday" : day >= week ? "Earlier this week"
+            return day > today ? "Later this week" : day == today ? "Today" : day == today.AddDays(-1) ? "Yesterday" : day >= week ? "Earlier this week"
                 : day >= week.AddDays(-7) ? "Last week" : day >= month ? "Earlier this month" : day >= month.AddMonths(-1) ? "Last month"
                 : day.Year == today.Year ? "Earlier this year" : "Older";
         }
@@ -31,7 +31,7 @@ public sealed record HistoryEntry(Guid Id, DateTimeOffset ReceivedAt, string Lab
             return Group switch
             {
                 "Today" or "Yesterday" => local.ToString("t"),
-                "Earlier this week" or "Last week" => local.ToString("ddd"),
+                "Earlier this week" or "Later this week" or "Last week" => local.ToString("ddd"),
                 "Older" => local.ToString("MMM yyyy"),
                 _ => local.ToString("MMM d")
             };
@@ -187,22 +187,36 @@ public sealed class HistoryBank
     {
         lock (_gate)
         {
-            var count = 0;
-            long bytes = 0;
-            var originals = TaildropImport.ManagedImages(Root)
-                .ToLookup(image => image.Id, image => image.File);
-            foreach (var item in ListEntries(true))
-            {
-                var file = new FileInfo(PathFor(item.Id));
-                if (!file.Exists) { _entries.Remove(item.Id); continue; }
-                bytes += file.Length;
-                bytes += originals[item.Id].Where(original => original.Exists).Sum(original => original.Length);
-                count++;
-                if (item.Id != preserve && (item.ReceivedAt < DateTimeOffset.UtcNow.AddDays(-Preferences.RetentionDays) ||
-                    count > Preferences.MaxItems || bytes > Preferences.MaxMegabytes * 1024L * 1024L)) Delete(item.Id);
-            }
+            foreach (var id in OverLimits(Preferences, preserve)) Delete(id);
             foreach (var temporary in Directory.EnumerateFiles(Folder, "*.tmp")) File.Delete(temporary);
         }
+    }
+
+    // How many saved items these limits would delete; lets the limits window warn before saving.
+    public int CountOverLimits(Preferences limits)
+    {
+        lock (_gate) return OverLimits(limits, null).Count;
+    }
+
+    // Newest first, so the oldest items are the ones past a limit.
+    private List<Guid> OverLimits(Preferences limits, Guid? preserve)
+    {
+        var count = 0;
+        long bytes = 0;
+        var over = new List<Guid>();
+        var originals = TaildropImport.ManagedImages(Root)
+            .ToLookup(image => image.Id, image => image.File);
+        foreach (var item in ListEntries(true))
+        {
+            var file = new FileInfo(PathFor(item.Id));
+            if (!file.Exists) { _entries.Remove(item.Id); continue; }
+            bytes += file.Length;
+            bytes += originals[item.Id].Where(original => original.Exists).Sum(original => original.Length);
+            count++;
+            if (item.Id != preserve && (item.ReceivedAt < DateTimeOffset.UtcNow.AddDays(-limits.RetentionDays) ||
+                count > limits.MaxItems || bytes > limits.MaxMegabytes * 1024L * 1024L)) over.Add(item.Id);
+        }
+        return over;
     }
     public void TryPrune(Guid? preserve = null)
     {
