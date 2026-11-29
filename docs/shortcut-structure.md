@@ -21,7 +21,7 @@ Pairs your iPhone with your PC once. ECSend and ECReceive use what it saves.
 The orange numbers mark the actions to check first:
 
 1. **Choose from Devices** lists your online Tailscale devices. The one you pick becomes **PC Name**, which ECSend uses to send photos with Taildrop.
-2. **Scan QR or barcode** reads the code in **Pairing / setup** on your PC.
+2. **Scan QR or barcode** reads the code in **Set up iPhone** on your PC.
 3. **If Item from List is not EasyClipboard-1** checks the first line, so a different QR code is rejected.
 4. **Items 2, 3 and 4** are SendURL, ReceiveURL and Auth Key, in that order.
 5. **Dictionary** and **Store as EasyClipboardInfo** save all four values. ECSend and ECReceive read them from there.

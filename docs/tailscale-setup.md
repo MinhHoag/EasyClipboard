@@ -37,7 +37,7 @@ On your iPhone, open Tailscale and turn it **on**. Both devices should appear wi
 
 <p align="center"><img src="images/guide/tailscale-connected.svg" width="260" alt="Tailscale app: connected, with your iPhone and your PC listed"></p>
 
-Then open **EasyClipboard** on your PC. Next to the network list it should say **Tailscale ready**. If it says *Tailscale not connected*, connect Tailscale on the PC and press the refresh button.
+Then open **EasyClipboard** on your PC. Next to the network list it should say **Tailscale ready**. If it says *Tailscale is off*, connect Tailscale on the PC and press the refresh button.
 
 Tailscale is ready. Continue with [Set up your iPhone](install.md), which starts by turning on Taildrop.
 
@@ -50,7 +50,7 @@ Tailscale is ready. Continue with [Set up your iPhone](install.md), which starts
 | Your PC isn't in the iPhone's device list | Sign in with the same account on both. Make sure both say Connected. |
 | **Tailscale** isn't in the share sheet | Scroll the app row to **More** and turn Tailscale on. |
 | The file never arrives | Check **Send Files** is on ([Set up your iPhone, Step 1](install.md#step-1-turn-on-taildrop)) and Tailscale is running on the PC. |
-| EasyClipboard says *Tailscale not connected* | Connect Tailscale on the PC, then press refresh in EasyClipboard. |
+| EasyClipboard says *Tailscale is off* | Connect Tailscale on the PC, then press refresh in EasyClipboard. |
 | A Shortcut says *The action could not run because Tailscale is not running* | Open the Tailscale app on iPhone, then run the Shortcut again. Keeps happening? Go to **Settings → Tailscale** and turn on **Background App Refresh**. |
 
 More detail for unusual networks: [Tailscale troubleshooting](tailscale.md).

@@ -44,7 +44,7 @@ Three Shortcuts connect your iPhone to EasyClipboard. Install them **in this ord
 
 1. Open **EasyClipboard** on your PC.
 2. Pick your **Tailscale** address in the network list, then press the green **play** button. The dot under the name turns green.
-3. Click **Pairing / setup**. The QR code is at the bottom left. **Setup values** above it lists the same SendURL, ReceiveURL and Auth Key as text, and **Copy all** copies the whole code.
+3. Click **Set up iPhone**. The QR code is at the bottom left. **Setup values** above it lists the same SendURL, ReceiveURL and Auth Key as text.
 
 | Line | What it is |
 | :---: | --- |
@@ -54,10 +54,10 @@ Three Shortcuts connect your iPhone to EasyClipboard. Install them **in this ord
 | 4 | **Auth Key**: your pairing key, 64 characters, only 0–9 and A–F |
 
 > [!TIP]
-> **"Tailscale not connected" next to the network list?** Open **Tailscale** from the PC's system tray, connect it, then press the refresh button next to the list.
+> **"Tailscale is off" next to the network list?** Open **Tailscale** from the PC's system tray, connect it, then press the refresh button next to the list.
 
 > [!NOTE]
-> Screenshot to add: Pairing / setup with the setup code at the bottom left.
+> Screenshot to add: Set up iPhone with the setup code at the bottom left.
 <!-- SCREENSHOT: pc-setup-code.png -->
 
 > [!CAUTION]
@@ -73,7 +73,7 @@ You run this once, on first use. It pairs your iPhone with your PC.
 
 <p align="center"><img src="images/guide/setup-pick-pc.svg" width="240" alt="Pick Your PC that installed EasyClipboard, with your PC highlighted"></p>
 
-4. **Setup Instructions**: tap **OK**, then point the camera at the QR code in Pairing / setup on your PC.
+4. **Setup Instructions**: tap **OK**, then point the camera at the QR code in the **Set up iPhone** window on your PC.
 
 <p align="center"><img src="images/guide/setup-instructions.svg" width="240" alt="Setup Instructions asking you to scan the QR code, with OK highlighted"></p>
 
@@ -91,9 +91,6 @@ That's it. ECSend and ECReceive use these saved values from now on, so you don't
 
 > [!TIP]
 > **"Tailscale is not running"?** Open the **Tailscale** app, wait until it says connected, then come back and run "First time Setup" again.
-
-> [!TIP]
-> Can't scan? Click **Copy all** on the PC, get the text onto your iPhone (for example by saving it to a file and choosing **Send with Tailscale**), copy it there, then run "First time Setup". It reads the same four lines from the clipboard.
 
 > [!NOTE]
 > Screenshot to add: First time Setup after a successful scan.
@@ -122,7 +119,7 @@ Tap **[Get Shortcut][pull]**, then **Add Shortcut**. ECReceive also reads your v
 > **"Couldn't connect" or a timeout?** Tailscale on your iPhone is probably asleep. Open the **Tailscale** app, wait until it says connected, then come back and run ECReceive again.
 
 > [!NOTE]
-> ECReceive only works while **Phone fetch** is on in EasyClipboard (Settings → Phone fetch). It's on by default.
+> ECReceive only works while **Let iPhone get this PC's clipboard** is on in EasyClipboard's Settings. It's on by default.
 
 ## Step 6. Test it
 
@@ -228,7 +225,7 @@ For the Action button, the folder above is simpler. For a home screen icon or Ba
 | "…this receiver expects 64" | Extra spaces or the word "Bearer" got pasted into the key. Paste only the 64-character code. |
 | ECSend or ECReceive asks you to pick a Shortcut | You installed them before "First time Setup". Install it, or reinstall in order. |
 | Photos don't arrive | Redo the photo check in Step 1. If that fails, **Send Files** is off or Tailscale isn't connected. If it works, run "First time Setup" again and pick the right PC. |
-| "Turn on Settings → Phone fetch" | Turn on **Settings → Phone fetch** in EasyClipboard, and make sure it's receiving (green dot). |
+| "…turn on Let iPhone get this PC's clipboard" | In EasyClipboard's Settings, turn on **Let iPhone get this PC's clipboard**, and make sure it's receiving (green dot). |
 | You edited a Shortcut and now it's broken | Compare it with [Inside the Shortcuts](shortcut-structure.md), or reinstall it from the links below. |
 
 ### Shortcut links
