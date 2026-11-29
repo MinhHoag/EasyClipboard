@@ -239,6 +239,6 @@ Send these to your phone, then install them in this order:
 2. [ECSend][push]
 3. [ECReceive][pull]
 
-[settings]: https://www.icloud.com/shortcuts/7ab6895c90f8479d86a64ca52923667d
-[push]: https://www.icloud.com/shortcuts/0719dbb9ce2b48fe99b8dc46134c4bdb
+[settings]: https://www.icloud.com/shortcuts/d55a4ed64f664e96a8125cb40915aaa5
+[push]: https://www.icloud.com/shortcuts/69ad80f3be29405185001dcbfccc93ec
 [pull]: https://www.icloud.com/shortcuts/19b847527a3542feac2368eebd63b911
