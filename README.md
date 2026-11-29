@@ -36,13 +36,25 @@
 
 ## Get started
 
-| Step | What you do | Guide |
-| :---: | --- | --- |
-| 1 | Install EasyClipboard on your PC | [Step 1](docs/install.md#step-1-install-easyclipboard) |
-| 2 | Install Tailscale on your PC and iPhone, same account | [Steps 2 and 3](docs/install.md#step-2-install-tailscale-on-your-pc) |
-| 3 | Scan to install three Shortcuts **in order** | [Step 4](docs/install.md#step-4-install-the-three-shortcuts) |
-| 4 | Click **Set up iPhone** on the PC and scan its code with "First time Setup" | [Step 5](docs/install.md#step-5-pair-your-iphone-with-your-pc) |
-| 5 | Make it one tap: Action button, Control Center, home screen, Back Tap | [Put it one tap away](docs/install.md#put-it-one-tap-away) |
+About 10 minutes. You need your Windows PC, your iPhone and a free Tailscale account.
+
+### 1. Download
+
+Get **EasyClipboard.Desktop-win-Setup.exe** from the [latest release](https://github.com/MinhHoag/EasyClipboard/releases/latest), open it, and EasyClipboard installs and starts.
+
+### 2. Set up
+
+Follow the **[setup guide](docs/install.md)**. It walks you through each step with pictures, and QR codes you scan with your iPhone:
+
+1. [Install EasyClipboard](docs/install.md#step-1-install-easyclipboard) on your PC
+2. [Install Tailscale on your PC](docs/install.md#step-2-install-tailscale-on-your-pc) and [on your iPhone](docs/install.md#step-3-install-tailscale-on-your-iphone), same account
+3. [Install the three Shortcuts](docs/install.md#step-4-install-the-three-shortcuts), in order
+4. [Pair](docs/install.md#step-5-pair-your-iphone-with-your-pc): click **Set up iPhone** on the PC and scan its code with "First time Setup"
+5. [Test it](docs/install.md#step-6-test-it), then [put it one tap away](docs/install.md#put-it-one-tap-away) (Action button, Control Center, home screen, Back Tap)
+
+### 3. Handy extras
+
+[Tips](docs/tips.md) for full-size photos and any file with Taildrop, and more.
 
 When you first open EasyClipboard, a short tour shows you where everything is. Rerun it any time from **Settings → Tour**.
 
