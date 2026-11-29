@@ -16,18 +16,14 @@ internal static class Program
         var demoRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EasyClipboard.Demo");
         Appearance = previewMode ? args[0] == "--preview-light" ? "Light" : "Dark"
             : ReadAppearance(args is ["--demo"] or ["--demo-tour"] ? demoRoot : LocalFiles.DefaultRoot);
-        LightTheme = Appearance == "Light" || Appearance == "System" &&
-            Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-                "AppsUseLightTheme", 1) is not 0;
-        if (!SystemInformation.HighContrast)
-            Application.SetColorMode(LightTheme ? SystemColorMode.Classic : SystemColorMode.Dark);
+        ApplyAppearance(Appearance);
         // --demo-tour: the demo, but the first-time tour opens on every launch.
         if (args is ["--demo"] or ["--demo-tour"])
         {
             using var demo = new MainWindow(demoRoot, demo: true, tour: args[0] == "--demo-tour");
             Application.Run(demo);
             // Applying a theme restarts the window; stay in the same demo mode with its own theme file.
-            if (demo.RestartRequested) System.Diagnostics.Process.Start(Application.ExecutablePath, args[0]);
+            if (demo.RestartRequested || demo.ThemeSwitchRequested) System.Diagnostics.Process.Start(Application.ExecutablePath, args[0]);
             return;
         }
         if (previewMode)
@@ -68,18 +64,40 @@ internal static class Program
         try
         {
             using var activate = new EventWaitHandle(false, EventResetMode.AutoReset, ActivationEvent);
-            using var window = new MainWindow(startReceiving: startReceiving);
-            _ = window.Handle;
+            var context = new ApplicationContext();
+            MainWindow current = null!;
+            // Theme switch: build the new window first, show it on top in the same place, then let the old one close
+            // behind it. No relaunch and no empty gap; receiving resumes once the old window has released the port.
+            void Watch(MainWindow window)
+            {
+                window.ThemeSwitch += () =>
+                {
+                    ApplyAppearance(ReadAppearance(LocalFiles.DefaultRoot));
+                    var next = new MainWindow(rebuilt: true) { StartPosition = FormStartPosition.Manual, Bounds = window.LastBounds, WindowState = window.LastState };
+                    _ = next.Handle;
+                    Watch(next);
+                    if (window.ResumeReceivingAfterRestart) window.FormClosed += (_, _) => next.StartReceivingSoon();
+                    current = next;
+                    context.MainForm = next; // so closing the old window doesn't end the app
+                    next.Show();
+                    window.Hide();
+                    window.Close();
+                };
+            }
+            current = new MainWindow(startReceiving: startReceiving);
+            Watch(current);
+            _ = current.Handle;
+            context.MainForm = current;
             var listener = ThreadPool.RegisterWaitForSingleObject(activate,
-                (_, _) => window.RequestActivation(), null, Timeout.Infinite, executeOnlyOnce: false);
+                (_, _) => current.RequestActivation(), null, Timeout.Infinite, executeOnlyOnce: false);
             try
             {
-                Application.Run(window);
-                restart = window.RestartRequested;
-                rebuild = window.RebuildRequested;
-                resumeReceiving = window.ResumeReceivingAfterRestart;
+                Application.Run(context);
+                restart = current.RestartRequested;
+                rebuild = current.RebuildRequested;
+                resumeReceiving = current.ResumeReceivingAfterRestart;
             }
-            finally { listener.Unregister(null); }
+            finally { listener.Unregister(null); current.Dispose(); }
         }
         catch (Exception error)
         {
@@ -91,6 +109,17 @@ internal static class Program
             mutex.Dispose();
             RestartApp(rebuild, resumeReceiving);
         }
+    }
+
+    // Colours are read when a window is built, so set these before building one.
+    internal static void ApplyAppearance(string appearance)
+    {
+        Appearance = appearance;
+        LightTheme = appearance == "Light" || appearance == "System" &&
+            Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                "AppsUseLightTheme", 1) is not 0;
+        if (!SystemInformation.HighContrast)
+            Application.SetColorMode(LightTheme ? SystemColorMode.Classic : SystemColorMode.Dark);
     }
 
     private static string ReadAppearance(string root)

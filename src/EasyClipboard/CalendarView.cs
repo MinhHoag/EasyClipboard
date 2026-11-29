@@ -7,6 +7,8 @@ internal sealed class CalendarView : Control
     private readonly Func<Guid, ClipItem?> _load;
     private readonly VScrollBar _scroll = new() { Dock = DockStyle.Right, SmallChange = 40 };
     private readonly Dictionary<Guid, object?> _previews = []; // Bitmap, string, or null when unreadable
+    private readonly Dictionary<Guid, Bitmap> _scaled = []; // photos pre-shrunk to their card size, so scrolling doesn't rescale them
+    private object? _layoutKey; // card layout is redone only when this changes, not on every scroll frame
     private readonly HashSet<Guid> _loading = [];
     private List<HistoryEntry> _entries = [];
     private DateTime _weekStart = StartOfWeek(DateTime.Today);
@@ -81,7 +83,7 @@ internal sealed class CalendarView : Control
             return;
         }
         _weekStart = weekStart;
-        _selected = selectDay ? anyDay.Date : _weekStart.AddDays(_selected.DayOfWeek - _weekStart.DayOfWeek);
+        _selected = selectDay ? anyDay.Date : _weekStart.AddDays(DayIndex(_selected)); // same weekday in the new week
         _scroll.Value = 0;
         _target = 0;
         _textOffsets.Clear();
@@ -92,7 +94,9 @@ internal sealed class CalendarView : Control
         Preload();
     }
 
-    private static DateTime StartOfWeek(DateTime day) => day.AddDays(-(int)day.DayOfWeek);
+    // Weeks run Monday to Sunday. DayIndex: Monday 0 ... Sunday 6.
+    internal static int DayIndex(DateTime day) => ((int)day.DayOfWeek + 6) % 7;
+    internal static DateTime StartOfWeek(DateTime day) => day.Date.AddDays(-DayIndex(day));
     private int Px(int logical) => LogicalToDeviceUnits(logical);
     // Solid block behind the week bar and day strip, distinct from the page.
     internal static Color HeaderColor => SystemInformation.HighContrast ? SystemColors.Control : Program.LightTheme ? Color.FromArgb(236, 236, 236) : Color.FromArgb(22, 22, 22);
@@ -166,7 +170,8 @@ internal sealed class CalendarView : Control
     {
         var graphics = e.Graphics;
         graphics.Clear(Page);
-        LayoutCards(graphics);
+        var layoutKey = (ClientSize, _weekStart, SingleDay ? _selected : default, _entries, _previews.Count, Font);
+        if (!Equals(layoutKey, _layoutKey)) { LayoutCards(graphics); _layoutKey = layoutKey; }
         graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         var week = Week;
         var headerWidth = ContentWidth / 7;
@@ -200,7 +205,10 @@ internal sealed class CalendarView : Control
             graphics.DrawPath(outline, shape); // thin edge separates light photos from the page
         }
 
+        // Solid strip without smoothing: anti-aliasing half-blended its top row with the black page, leaving a thin line under the week bar.
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.None;
         using (var strip = new SolidBrush(HeaderColor)) graphics.FillRectangle(strip, 0, 0, ClientSize.Width, HeaderHeight);
+        graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         for (var column = 0; column < 7; column++)
         {
             var day = week[column];
@@ -266,11 +274,23 @@ internal sealed class CalendarView : Control
                 var height = Math.Min(body.Height, body.Width * image.Height / Math.Max(1, image.Width));
                 var width = height * image.Width / Math.Max(1, image.Height);
                 var target = new Rectangle(body.X + (body.Width - width) / 2, body.Y, width, height);
+                if (target.Width < 1 || target.Height < 1) break;
+                if (!_scaled.TryGetValue(entry.Id, out var small) || small.Size != target.Size)
+                {
+                    small?.Dispose();
+                    small = new Bitmap(target.Width, target.Height);
+                    using (var shrink = Graphics.FromImage(small))
+                    {
+                        shrink.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        shrink.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                        shrink.DrawImage(image, 0, 0, target.Width, target.Height);
+                    }
+                    _scaled[entry.Id] = small;
+                }
                 // Fill the card shape with the photo so its rounded corners stay anti-aliased.
-                using (var photo = new TextureBrush(image, System.Drawing.Drawing2D.WrapMode.Clamp))
+                using (var photo = new TextureBrush(small, System.Drawing.Drawing2D.WrapMode.Clamp))
                 {
                     photo.TranslateTransform(target.X, target.Y);
-                    photo.ScaleTransform((float)target.Width / image.Width, (float)target.Height / image.Height);
                     graphics.SetClip(target, System.Drawing.Drawing2D.CombineMode.Replace);
                     graphics.FillPath(photo, shape);
                 }
@@ -326,6 +346,7 @@ internal sealed class CalendarView : Control
     private void Forget(Guid id)
     {
         if (_previews.Remove(id, out var preview)) (preview as IDisposable)?.Dispose();
+        if (_scaled.Remove(id, out var small)) small.Dispose();
     }
 
     private HistoryEntry? CardAt(Point point) => CardInfoAt(point)?.Entry;

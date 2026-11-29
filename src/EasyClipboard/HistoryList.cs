@@ -6,7 +6,7 @@ internal sealed class HistoryList : ScrollableControl
     // Display rows: a group heading (Entry -1) or an entry index. _rowOf maps an entry index to its row.
     private readonly List<(string? Heading, int Entry)> _rows = [];
     private readonly List<int> _rowOf = [];
-    private readonly Dictionary<string, int> _whenWidth = []; // time column width per group, so short times sit close
+    private int _whenWidth; // one time column for the whole list, so every row's text starts at the same spot
     private readonly System.Windows.Forms.Timer _animation = new() { Interval = 15 };
     private int _selectedIndex = -1;
     private double _targetOffset;
@@ -33,10 +33,10 @@ internal sealed class HistoryList : ScrollableControl
             _rows.Add((null, index));
         }
         var gap = (int)Math.Round(10 * DeviceDpi / 96.0);
-        _whenWidth.Clear();
-        var widestTime = TextRenderer.MeasureText(new DateTime(2000, 1, 1, 12, 59, 0).ToString("t"), Font).Width + gap; // Today and Yesterday line up
+        _whenWidth = 0;
+        var widestTime = TextRenderer.MeasureText(new DateTime(2000, 1, 1, 12, 59, 0).ToString("t"), Font).Width + gap; // at least room for any time of day
         foreach (var entry in _entries)
-            _whenWidth[entry.Group] = Math.Max(_whenWidth.GetValueOrDefault(entry.Group, widestTime), TextRenderer.MeasureText(entry.When, Font).Width + gap);
+            _whenWidth = Math.Max(Math.Max(_whenWidth, widestTime), TextRenderer.MeasureText(entry.When, Font).Width + gap);
         AutoScrollMinSize = new Size(0, _rows.Count * RowHeight);
     }
 
@@ -116,12 +116,12 @@ internal sealed class HistoryList : ScrollableControl
                     e.Graphics.SmoothingMode = smoothing;
                 }
             }
-            // Day and time in a dimmer fixed column, so the labels line up and get the room.
+            // Day and time in a dimmer column, so the labels line up and get the room.
             const TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
                 TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
             var text = selected ? selectionText : ForeColor;
             var dim = highContrast ? text : Color.FromArgb((text.R * 2 + BackColor.R) / 3, (text.G * 2 + BackColor.G) / 3, (text.B * 2 + BackColor.B) / 3);
-            var column = _whenWidth.GetValueOrDefault(_entries[index].Group);
+            var column = _whenWidth;
             var inner = Rectangle.Inflate(bounds, -4, 0);
             TextRenderer.DrawText(e.Graphics, _entries[index].When, Font, inner with { Width = column }, dim, flags);
             TextRenderer.DrawText(e.Graphics, _entries[index].Label, Font,

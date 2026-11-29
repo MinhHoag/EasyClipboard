@@ -14,6 +14,10 @@ internal sealed class MainWindow : Form
     internal bool RestartRequested { get; private set; }
     internal bool RebuildRequested { get; private set; }
     internal bool ResumeReceivingAfterRestart { get; private set; }
+    // Theme picked on the Customize tab: Program builds a fresh window in the same place, in the same process.
+    internal bool ThemeSwitchRequested { get; private set; }
+    internal Rectangle LastBounds { get; private set; }
+    internal FormWindowState LastState { get; private set; }
     private readonly Identity _identity;
     private readonly HistoryBank _bank;
     private readonly HotspotHost _hotspot;
@@ -45,9 +49,9 @@ internal sealed class MainWindow : Form
     private readonly RadioButton _imagesOnly = new() { Text = "Images", AutoSize = true };
     private readonly RadioButton _textOnly = new() { Text = "Text", AutoSize = true };
     private readonly TextBox _text = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
-    private readonly PictureBox _image = new() { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Visible = false, BackColor = Surface };
+    private readonly ZoomPicture _image = new() { Dock = DockStyle.Fill, Visible = false, BackColor = Surface };
     private readonly Label _status = new() { AutoSize = true, Dock = DockStyle.Fill };
-    private readonly Label _connection = new() { Text = "Phone requests: off.", AutoSize = true, Dock = DockStyle.Fill };
+    private readonly Label _connection = new() { AutoSize = true, Dock = DockStyle.Fill };
     private readonly TextBox _setup = new() { Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, Height = 145 }; // sized to its text, so no scrollbar
     // _start is the play/pause toggle: Start when stopped, then Pause / Resume while receiving.
     private readonly Button _start = IconButton("Start receiving");
@@ -55,6 +59,7 @@ internal sealed class MainWindow : Form
     private readonly StatusDot _dot = new() { Margin = new Padding(4, 0, 2, 0) };
     private readonly Label _state = new() { Text = "Stopped", AutoSize = true, Margin = Padding.Empty };
     private readonly ToolTip _tips = new();
+    private readonly List<Action> _retheme = []; // re-run by the live theme switch
     private readonly System.Windows.Forms.Timer _blink = new() { Interval = 600 };
     private readonly CalendarView _calendar;
     private Action? _startTour;
@@ -70,7 +75,7 @@ internal sealed class MainWindow : Form
     private readonly SemaphoreSlim _receiverGate = new(1, 1);
     private int _stopRequests;
 
-    public MainWindow(string? dataRoot = null, bool startReceiving = false, bool demo = false, bool tour = false)
+    public MainWindow(string? dataRoot = null, bool startReceiving = false, bool demo = false, bool tour = false, bool rebuilt = false)
     {
         Text = demo ? "EasyClipboard Demo" : "EasyClipboard";
         ClientSize = new Size(970, 750);
@@ -172,6 +177,7 @@ internal sealed class MainWindow : Form
         titleStack.Controls.AddRange([title, state]);
         header.Controls.Add(titleStack, 1, 0);
         var settings = IconButton("Settings", CreateSettingsIcon(LogicalToDeviceUnits(22)));
+        _retheme.Add(() => SetIcon(settings, CreateSettingsIcon(LogicalToDeviceUnits(22))));
         settings.Click += (_, _) => ShowSettings();
         _start.Anchor = _stop.Anchor = AnchorStyles.Left;
         _start.Margin = new Padding(22, 0, 0, 0);
@@ -184,17 +190,20 @@ internal sealed class MainWindow : Form
         // Blink between full and dimmed green so the dot never disappears.
         var dimStart = Color.FromArgb((StartColor.R + Canvas.R * 2) / 3, (StartColor.G + Canvas.G * 2) / 3, (StartColor.B + Canvas.B * 2) / 3);
         _blink.Tick += (_, _) => _dot.ForeColor = _dot.ForeColor == StartColor ? dimStart : StartColor;
-        var network = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
+        var network = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty }; // no outer margin, so it lines up with Set up iPhone
         _mode.Items.AddRange(["Home Wi-Fi / LAN (HTTP)", "Home Wi-Fi / LAN (HTTPS)", "Private hotspot (HTTPS)", "Tailscale (encrypted tunnel)"]);
         _mode.SelectedIndex = 3;
         _mode.Visible = _developerUnlocked;
         _interfaces.Visible = !_demo;
-        var pairing = Button("Pairing / setup");
+        var pairing = Button("Set up iPhone");
+        Paint(pairing, Accent, Color.White); // blue: this is where setup happens
+        _retheme.Add(() => Paint(pairing, Accent, Color.White));
         pairing.Click += (_, _) => ShowPairing();
         _refresh.Image = CreateRefreshIcon(LogicalToDeviceUnits(18));
+        _retheme.Add(() => SetIcon(_refresh, CreateRefreshIcon(LogicalToDeviceUnits(18))));
         _refresh.Margin = new Padding(0, 3, 6, 8);
         network.Controls.AddRange([_mode, _interfaces, _refresh, _tailscaleStatus]);
-        // Pairing / setup sits on the right edge, under the settings gear.
+        // Set up iPhone sits on the right edge, under the settings gear.
         var networkRow = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
         networkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         networkRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -215,6 +224,16 @@ internal sealed class MainWindow : Form
         var tabRow = new CompositedTable { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = new Padding(0, 2, 0, 0) };
         foreach (var width in new[] { SizeType.AutoSize, SizeType.AutoSize, SizeType.AutoSize, SizeType.Percent })
             tabRow.ColumnStyles.Add(new ColumnStyle(width, 100));
+        _retheme.Add(() =>
+        {
+            calendarTab.Icon = CreateCalendarIcon(LogicalToDeviceUnits(22));
+            shopTab.Icon = CreateCartIcon(LogicalToDeviceUnits(22));
+            homeTab.Icon = CreateHomeIcon(LogicalToDeviceUnits(22));
+            calendarTab.ActiveColor = CalendarView.HeaderColor;
+            shopTab.ActiveColor = CalendarView.Page;
+            homeTab.ActiveColor = Surface;
+            foreach (var tab in new[] { calendarTab, shopTab, homeTab }) { tab.ForeColor = TextColor; tab.Invalidate(); }
+        });
         tabRow.Controls.Add(homeTab, 0, 0);
         tabRow.Controls.Add(calendarTab, 1, 0);
         tabRow.Controls.Add(shopTab, 2, 0);
@@ -277,6 +296,7 @@ internal sealed class MainWindow : Form
         split.SplitterWidth = 8;
         split.Panel1.Controls.Add(new RoundedPane(history));
         split.Panel2.Controls.Add(new RoundedPane(_text, _image));
+        _tips.SetToolTip(_image, "Scroll to zoom. Drag to move. Double-click to fit.");
         home.Controls.Add(split);
         // Item actions on the left, bulk clears pushed to the right.
         var historyActions = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1 };
@@ -346,9 +366,16 @@ internal sealed class MainWindow : Form
         _calendar.WeekChanged += () => weekLabel.Text = $"{_calendar.WeekStart:MMM d} - {_calendar.WeekStart.AddDays(6):MMM d, yyyy}";
         var previous = IconButton("Previous week", CreateChevronIcon(LogicalToDeviceUnits(18), left: true));
         var next = IconButton("Next week", CreateChevronIcon(LogicalToDeviceUnits(18), left: false));
+        _retheme.Add(() =>
+        {
+            SetIcon(previous, CreateChevronIcon(LogicalToDeviceUnits(18), left: true));
+            SetIcon(next, CreateChevronIcon(LogicalToDeviceUnits(18), left: false));
+        });
         var today = Button("This week");
         today.Anchor = AnchorStyles.Right;
         today.Margin = new Padding(0, 0, 4, 0);
+        Paint(today, Inverted, Program.LightTheme ? Color.White : Color.FromArgb(20, 20, 20)); // inverted: a jump, not a setting
+        _retheme.Add(() => Paint(today, Inverted, Program.LightTheme ? Color.White : Color.FromArgb(20, 20, 20)));
         _tips.SetToolTip(previous, previous.AccessibleName);
         _tips.SetToolTip(next, next.AccessibleName);
         previous.Click += (_, _) => _calendar.ShowWeek(_calendar.WeekStart.AddDays(-7));
@@ -367,13 +394,30 @@ internal sealed class MainWindow : Form
         calendarPage.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         calendarPage.Controls.Add(weekNav, 0, 0);
         calendarPage.Controls.Add(_calendar, 0, 1);
-        var customizePage = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = CalendarView.Page, Margin = Padding.Empty, Padding = new Padding(20, 16, 20, 16), Visible = false };
-        customizePage.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        customizePage.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        customizePage.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        customizePage.Controls.Add(new Label { Text = "Edges", Font = titleFont, AutoSize = true, ForeColor = TextColor, Margin = new Padding(0, 0, 0, 4) }, 0, 0);
-        customizePage.Controls.Add(new Label { Text = "Decorate the sides and bottom of the window.", AutoSize = true, ForeColor = DisabledText, Margin = new Padding(0, 0, 0, 12) }, 0, 1);
-        var edgeTiles = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = CalendarView.Page, Margin = Padding.Empty };
+        // The whole page scrolls, so more sections can be added later; nothing inside has its own scroll box.
+        var customizePage = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, BackColor = CalendarView.Page, Margin = Padding.Empty, Padding = new Padding(20, 16, 20, 16), Visible = false, AutoScroll = true };
+        for (var row = 0; row < 6; row++) customizePage.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        // Theme: switches straight away by rebuilding the window in place (no relaunch).
+        customizePage.Controls.Add(new Label { Text = "Theme", Font = titleFont, AutoSize = true, ForeColor = TextColor, Margin = new Padding(0, 0, 0, 4) }, 0, 0);
+        var themes = new FlowLayoutPanel { AutoSize = true, WrapContents = false, BackColor = CalendarView.Page, Margin = new Padding(0, 0, 0, 8) };
+        foreach (var name in new[] { "Dark", "Light", "System" })
+        {
+            var option = new ThemeTile(name) { Selected = name == Program.Appearance }; // a little window in that theme, like the Edges tiles
+            _retheme.Add(() => option.Selected = name == Program.Appearance);
+            option.Click += (_, _) =>
+            {
+                if (name == Program.Appearance) return;
+                try { LocalFiles.Write(Path.Combine(_bank.Root, Program.AppearanceFile), System.Text.Encoding.UTF8.GetBytes(name)); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { _status.Text = "Couldn't save the theme."; return; }
+                ApplyThemeLive(name);
+            };
+            themes.Controls.Add(option);
+        }
+        customizePage.Controls.Add(themes, 0, 1);
+        customizePage.Controls.Add(new Label { Text = "Edges", Font = titleFont, AutoSize = true, ForeColor = TextColor, Margin = new Padding(0, 0, 0, 4) }, 0, 2);
+        customizePage.Controls.Add(new Label { Text = "Decorate the sides and bottom of the window.", AutoSize = true, ForeColor = DisabledText, Margin = new Padding(0, 0, 0, 12) }, 0, 3);
+        var edgeTiles = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, BackColor = CalendarView.Page, Margin = Padding.Empty }; // wraps onto new rows as more styles are added
         foreach (var style in EdgeArt.Styles)
         {
             var tile = new EdgeTile(style) { Selected = style == edgeStyle };
@@ -388,17 +432,17 @@ internal sealed class MainWindow : Form
             };
             edgeTiles.Controls.Add(tile);
         }
-        customizePage.Controls.Add(edgeTiles, 0, 2);
+        customizePage.Controls.Add(edgeTiles, 0, 4);
         var body = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
         body.Controls.AddRange([home, calendarPage, customizePage]);
-        // Round the page corners like the Home panes; top-left stays square where the tab joins.
+        // Round all four page corners like the Home panes.
         foreach (var page in new Control[] { calendarPage, customizePage })
             page.SizeChanged += (_, _) =>
             {
                 if (SystemInformation.HighContrast || page.Width < 30 || page.Height < 30) return;
                 var d = LogicalToDeviceUnits(20);
                 using var shape = new System.Drawing.Drawing2D.GraphicsPath();
-                shape.AddLine(0, 0, page.Width - d / 2, 0);
+                shape.AddArc(0, 0, d, d, 180, 90);
                 shape.AddArc(page.Width - d, 0, d, d, 270, 90);
                 shape.AddArc(page.Width - d, page.Height - d, d, d, 0, 90);
                 shape.AddArc(0, page.Height - d, d, d, 90, 90);
@@ -410,6 +454,7 @@ internal sealed class MainWindow : Form
         // Buffer the panels that repaint on a page swap (the edge art lives on layout), so they don't flicker.
         var buffered = typeof(Control).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
         foreach (var panel in new Control[] { layout, body, home, calendarPage, customizePage }) buffered.SetValue(panel, true);
+        if (rebuilt) Shown += (_, _) => ShowPage(customizePage); // the theme was picked there
         void ShowPage(Control page)
         {
             if (page == calendarPage && !calendarPage.Visible) _calendar.ShowWeek(DateTime.Today, selectDay: true);
@@ -428,9 +473,19 @@ internal sealed class MainWindow : Form
         // Double-click a calendar card to see it full size in the home preview.
         _calendar.Activated += entry =>
         {
-            ShowPage(home);
-            all.Checked = true; // the entry must be in the list to preview it
-            _items.Select(entry.Id);
+            // Get Home ready while it's still hidden, with screen updates paused, then show it in one repaint.
+            SendMessage(body.Handle, WmSetRedraw, IntPtr.Zero, IntPtr.Zero);
+            try
+            {
+                all.Checked = true; // the entry must be in the list to preview it
+                _items.Select(entry.Id);
+                ShowPage(home);
+            }
+            finally
+            {
+                SendMessage(body.Handle, WmSetRedraw, 1, IntPtr.Zero);
+                body.Refresh();
+            }
         };
         title.Click += (_, _) => ShowPage(home);
         logo.Click += (_, _) => ShowPage(home);
@@ -505,7 +560,7 @@ internal sealed class MainWindow : Form
                 importTask = ImportTaildropAsync();
         };
         if (!_preview) taildropTimer.Start();
-        menu.Items.Add("Pairing / setup", null, (_, _) => { Show(); ShowPairing(); });
+        menu.Items.Add("Set up iPhone", null, (_, _) => { Show(); ShowPairing(); });
         _trayRestart.Visible = _developerUnlocked;
         _trayRestart.Click += (_, _) => Restart(rebuildSource: true);
         menu.Items.Add(_trayRestart);
@@ -555,7 +610,7 @@ internal sealed class MainWindow : Form
                     () => [_start, _stop, titleStack]),
                 new("Network", "Pick this PC's Tailscale address.",
                     () => [network]),
-                new("iPhone setup", "Scan the setup code in Pairing / setup with \"First time Setup\". These are the values it saves.",
+                new("iPhone setup", "Scan the setup code in Set up iPhone with \"First time Setup\". These are the values it saves.",
                     () => [pairing], ShortcutValues),
                 new("Done", "Everything else is in Settings, including this tour.",
                     () => [settings]),
@@ -568,12 +623,71 @@ internal sealed class MainWindow : Form
             _tour.Start();
         };
         if (!_preview || _demo)
-            Shown += (_, _) => { if (tour || !File.Exists(tourDone)) BeginInvoke(_startTour); };
+            Shown += (_, _) => { if (!rebuilt && (tour || !File.Exists(tourDone))) BeginInvoke(_startTour); };
         if (startReceiving) Shown += async (_, _) => await StartAsync();
-        if (!_preview) Shown += async (_, _) => await CheckForUpdateAsync(interactive: false);
+        if (!_preview && !rebuilt) Shown += async (_, _) => await CheckForUpdateAsync(interactive: false);
     }
 
     internal void FinishPreview() { _quitting = true; Close(); }
+
+    private void SwitchTheme()
+    {
+        if (_quitting) return;
+        ThemeSwitchRequested = true;
+        ResumeReceivingAfterRestart = TailscaleMode && _server is not null;
+        LastBounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        LastState = WindowState == FormWindowState.Maximized ? FormWindowState.Maximized : FormWindowState.Normal;
+        _quitting = true;
+        // Program swaps a ready window in on top before this one closes; without it (demo, previews) just close.
+        if (ThemeSwitch is { } swap) swap(); else Close();
+    }
+
+    internal event Action? ThemeSwitch;
+
+    // Prototype: switch the theme in place. Remember the old colours, switch, then swap each old colour for its
+    // new one on every control, restyle the buttons and redraw the icons. Custom-drawn parts read the new colours
+    // on their next paint.
+    private void ApplyThemeLive(string appearance)
+    {
+        Color[] Backs() => [Canvas, Surface, SelectionColor, CalendarView.Page, CalendarView.HeaderColor];
+        Color[] Fores() => [TextColor, DisabledText];
+        var oldBacks = Backs();
+        var oldFores = Fores();
+        Program.ApplyAppearance(appearance);
+        var newBacks = Backs();
+        var newFores = Fores();
+        var dark = !Program.LightTheme;
+        static int Find(Color[] palette, Color color) => Array.FindIndex(palette, entry => entry.ToArgb() == color.ToArgb());
+        void Walk(Control control)
+        {
+            if (control is ReadableButton button) StyleButton(button);
+            else
+            {
+                if (control is ButtonBase { FlatStyle: FlatStyle.Flat } flat && Find(oldBacks, flat.FlatAppearance.CheckedBackColor) is var pill and >= 0)
+                    flat.FlatAppearance.CheckedBackColor = newBacks[pill]; // the All / Images / Text pills
+                if (Find(oldBacks, control.BackColor) is var back and >= 0) control.BackColor = newBacks[back];
+                if (Find(oldFores, control.ForeColor) is var fore and >= 0) control.ForeColor = newFores[fore];
+            }
+            // Scrollbars and text-box frames come from Windows' own theme, chosen when the control was made.
+            if (control.IsHandleCreated && control is TextBoxBase or ScrollableControl or ScrollBar or ComboBox)
+                SetWindowTheme(control.Handle, control is ComboBox ? (dark ? "DarkMode_CFD" : "CFD") : (dark ? "DarkMode_Explorer" : "Explorer"), null);
+            foreach (Control child in control.Controls) Walk(child);
+        }
+        SuspendLayout();
+        try
+        {
+            Walk(this);
+            foreach (var action in _retheme) action();
+            UpdateReceiverControls(); // play/stop icons
+        }
+        finally { ResumeLayout(); }
+        var titleBar = dark ? 1 : 0; // DWMWA_USE_IMMERSIVE_DARK_MODE: the title bar follows the theme too
+        DwmSetWindowAttribute(Handle, 20, ref titleBar, sizeof(int));
+        Invalidate(true);
+    }
+
+    // After a theme swap: start receiving once the old window has let go of the port.
+    internal void StartReceivingSoon() => BeginInvoke(async () => await StartAsync());
 
     private void Restart(bool rebuildSource = false)
     {
@@ -603,54 +717,10 @@ internal sealed class MainWindow : Form
     {
         using var dialog = new Form
         {
-            Text = "Settings", ClientSize = new Size(600, 800), StartPosition = FormStartPosition.CenterParent,
+            Text = "Settings", ClientSize = new Size(600, 640), StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, BackColor = Canvas, Font = Font
         };
         var options = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(18), ColumnCount = 1, RowCount = 4 };
-        var appearance = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = AppearanceSurface };
-        appearance.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        appearance.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        var themes = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-        var selectedTheme = Program.Appearance;
-        var applyTheme = SettingsButton("Apply", primary: true);
-        applyTheme.Anchor = AnchorStyles.Right | AnchorStyles.Bottom;
-        applyTheme.AccessibleDescription = "Save appearance and restart EasyClipboard.";
-        applyTheme.Enabled = false;
-        foreach (var name in new[] { "Dark", "Light", "System" })
-        {
-            var option = new AppearanceRadio
-            {
-                Text = name, AutoSize = true, Checked = name == Program.Appearance,
-                Margin = new Padding(0, 7, 0, 7), ForeColor = TextColor
-            };
-            option.CheckedChanged += (_, _) =>
-            {
-                if (!option.Checked) return;
-                selectedTheme = name;
-                applyTheme.Enabled = name != Program.Appearance;
-            };
-            themes.Controls.Add(option);
-        }
-        applyTheme.Click += (_, _) =>
-        {
-            try
-            {
-                LocalFiles.Write(Path.Combine(_bank.Root, Program.AppearanceFile), System.Text.Encoding.UTF8.GetBytes(selectedTheme));
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                MessageBox.Show(dialog, "Could not save the appearance setting.", "Settings");
-                return;
-            }
-            if (_preview && !_demo)
-            {
-                dialog.Close();
-                return;
-            }
-            dialog.DialogResult = DialogResult.Retry;
-        };
-        appearance.Controls.Add(themes, 0, 0);
-        appearance.Controls.Add(applyTheme, 1, 0);
         var storage = SettingsButton("Manage");
         storage.Click += (_, _) => ConfigureStorage(dialog);
         var updates = SettingsButton("Check now");
@@ -710,14 +780,12 @@ internal sealed class MainWindow : Form
         AddSettingRow("Tour", ("Walk through the main parts of EasyClipboard again.", rerunTour));
         AddSettingRow("EasyClipboard",
             ("History: set limits for saved clipboard items.", storage),
-            ("Phone fetch: let your phone get the PC clipboard while receiving. On by default.", fetch));
-        options.RowStyles.Add(new RowStyle(SizeType.Absolute, 165));
-        options.Controls.Add(SettingsSection("Appearance", appearance), 0, options.Controls.Count);
+            ("Let iPhone get this PC's clipboard: lets ECReceive copy what's on this PC while receiving. On by default.", fetch));
         AddSettingRow("Developer mode", ("Access advanced connection options. Stop receiving before changing this.", developer));
         AddSettingRow("Updates", ("Check for a new EasyClipboard version.", updates));
         AddSettingRow("About", ("Made by MinhHoag", links));
         dialog.Controls.Add(options);
-        if (dialog.ShowDialog(this) == DialogResult.Retry) Restart();
+        dialog.ShowDialog(this);
 
         static RoundedPane SettingsSection(string title, Control contents) => new(contents)
         {
@@ -899,6 +967,96 @@ internal sealed class MainWindow : Form
     }
 
     // Preview tile for one edge style on the Customize page.
+    // Theme choice drawn as a small EasyClipboard window in that theme; System is half dark, half light.
+    private sealed class ThemeTile : Control
+    {
+        private readonly string _theme;
+        private bool _selected;
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public bool Selected { get => _selected; set { _selected = value; AccessibleDescription = value ? "Current theme" : null; Invalidate(); } }
+
+        public ThemeTile(string theme)
+        {
+            _theme = theme;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
+            Size = new Size(158, 126); // same as the Edges tiles
+            Margin = new Padding(0, 0, 12, 12);
+            Cursor = Cursors.Hand;
+            TabStop = true;
+            AccessibleName = theme;
+            AccessibleRole = AccessibleRole.RadioButton;
+        }
+
+        private void DrawWindow(Graphics graphics, Rectangle area, bool light)
+        {
+            var canvas = light ? Color.FromArgb(226, 226, 226) : Color.FromArgb(29, 29, 29);
+            var surface = light ? Color.White : Color.Black;
+            var ink = light ? Color.FromArgb(25, 25, 25) : Color.White;
+            var dim = light ? Color.FromArgb(185, 185, 185) : Color.FromArgb(75, 75, 75);
+            var accent = light ? Color.FromArgb(0, 95, 184) : Color.FromArgb(30, 58, 110);
+            int U(int value) => LogicalToDeviceUnits(value);
+            using (var brush = new SolidBrush(canvas)) graphics.FillRectangle(brush, area);
+            using (var brush = new SolidBrush(ink)) graphics.FillRectangle(brush, area.X + U(10), area.Y + U(9), U(10), U(10)); // app icon
+            using (var brush = new SolidBrush(dim)) graphics.FillRectangle(brush, area.X + U(24), area.Y + U(11), U(30), U(6)); // title
+            using (var brush = new SolidBrush(accent)) graphics.FillRectangle(brush, area.Right - U(40), area.Y + U(9), U(30), U(10)); // setup button
+            // The Home tab: its tab bump, the history list on the left and the preview on the right.
+            using var panelBrush = new SolidBrush(surface);
+            graphics.FillRectangle(panelBrush, area.X + U(10), area.Y + U(24), U(16), U(6)); // Home tab
+            var top = area.Y + U(30);
+            var split = area.X + area.Width * 45 / 100;
+            var history = Rectangle.FromLTRB(area.X + U(10), top, split - U(2), area.Bottom - U(8));
+            var preview = Rectangle.FromLTRB(split + U(2), top, area.Right - U(10), area.Bottom - U(8));
+            graphics.FillRectangle(panelBrush, history);
+            graphics.FillRectangle(panelBrush, preview);
+            using var line = new SolidBrush(dim);
+            for (var row = 0; row < 4; row++) // history rows: time, then text
+            {
+                var y = history.Y + U(6) + row * U(9);
+                if (y + U(4) > history.Bottom - U(3)) break;
+                graphics.FillRectangle(line, history.X + U(5), y, U(9), U(4));
+                graphics.FillRectangle(line, history.X + U(17), y, history.Width - U(23), U(4));
+            }
+            var picture = Rectangle.Inflate(preview, -U(8), -U(7));
+            using (var sky = new SolidBrush(light ? Color.FromArgb(150, 200, 240) : Color.FromArgb(60, 90, 130))) graphics.FillRectangle(sky, picture);
+            using (var hill = new SolidBrush(light ? Color.FromArgb(70, 100, 120) : Color.FromArgb(35, 50, 65)))
+                graphics.FillPolygon(hill, [new Point(picture.X, picture.Bottom), new Point(picture.X + picture.Width / 3, picture.Y + picture.Height / 2),
+                    new Point(picture.X + picture.Width * 2 / 3, picture.Bottom - picture.Height / 4), new Point(picture.Right, picture.Y + picture.Height / 3), new Point(picture.Right, picture.Bottom)]);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var graphics = e.Graphics;
+            graphics.Clear(Parent?.BackColor ?? CalendarView.Page);
+            graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var label = Font.Height + LogicalToDeviceUnits(10);
+            var frame = new Rectangle(1, 1, Width - 3, Height - label - 2);
+            using var path = new System.Drawing.Drawing2D.GraphicsPath();
+            path.AddRoundedRectangle(frame, new Size(LogicalToDeviceUnits(16), LogicalToDeviceUnits(16)));
+            graphics.SetClip(path);
+            if (_theme == "System")
+            {
+                DrawWindow(graphics, frame, light: false);
+                graphics.SetClip(Rectangle.FromLTRB(frame.X + frame.Width / 2, frame.Y, frame.Right, frame.Bottom), System.Drawing.Drawing2D.CombineMode.Intersect);
+                DrawWindow(graphics, frame, light: true);
+            }
+            else DrawWindow(graphics, frame, light: _theme == "Light");
+            graphics.ResetClip();
+            using var outline = new Pen(_selected ? TextColor : Program.LightTheme ? Color.FromArgb(205, 205, 205) : Color.FromArgb(60, 60, 60), _selected ? 2 : 1);
+            graphics.DrawPath(outline, path);
+            TextRenderer.DrawText(graphics, _theme, Font, new Rectangle(0, Height - label, Width, label), TextColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(frame, -3, -3));
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode is Keys.Enter or Keys.Space) OnClick(EventArgs.Empty);
+        }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+    }
+
     private sealed class EdgeTile : Control
     {
         private readonly string _style;
@@ -1122,13 +1280,29 @@ internal sealed class MainWindow : Form
             server.PeerActivity += activity => Ui(() =>
             {
                 if (!ReferenceEquals(_server, server)) return;
-                var outcome = !activity.Finished ? "arrived" : activity.StatusCode is { } status
-                    ? $"HTTP {status} in {activity.ElapsedMilliseconds / 1000.0:F1}s" : "interrupted";
-                _connection.Text = $"Phone requests: {activity.RequestCount} ({activity.ActiveRequests} active). Last: {activity.Operation}, {outcome}, {activity.At:T}.";
+                // Plain words, but keep how long it took.
+                var what = activity.Operation switch
+                {
+                    "Transfer" => "received from iPhone",
+                    "PC clipboard fetch" => "sent to iPhone",
+                    "Page check" => "iPhone checked the connection",
+                    _ => "iPhone request",
+                };
+                var took = $"{activity.ElapsedMilliseconds / 1000.0:F1}s";
+                _connection.Text = !activity.Finished ? $"Last: {what}, in progress"
+                    : activity.StatusCode is >= 200 and < 300 ? $"Last: {what}, took {took}, {activity.At:t}"
+                    : activity.StatusCode is { } status ? $"Last: {what} failed ({status switch
+                    {
+                        401 => "wrong pairing key, run \"First time Setup\" again",
+                        403 => "turn on \"Let iPhone get this PC's clipboard\" in Settings",
+                        429 => "busy, try again",
+                        _ => $"error {status}",
+                    }}), {activity.At:t}"
+                    : $"Last: {what} was cut off, {activity.At:t}";
             });
             await server.StartAsync();
             _allowFetch.Checked = _fetchAllowed && _stopRequests == 0 && !_quitting;
-            _connection.Text = "Phone requests: none yet. Open the receiver page on your phone to test.";
+            _connection.Text = "Waiting for your iPhone. Run ECSend to try it.";
             var connection = TailscaleMode ? "Works on any Wi-Fi or cellular while both devices are on Tailscale."
                 : HomeMode ? "Keep the iPhone on the same house Wi-Fi / LAN as this laptop." : $"Join private Wi-Fi: {_identity.Ssid}";
             var url = HttpTransport ? $"http://{_binding.Address}:{ReceiverServer.SetupPort}{ReceiverServer.SendPath}"
@@ -1204,7 +1378,7 @@ internal sealed class MainWindow : Form
             _binding = null;
             try { await _hotspot.StopAsync(); }
             catch (Exception) { _status.Text = "Hotspot didn't stop cleanly. Check Windows networking."; }
-            _connection.Text = "Phone requests: off.";
+            _connection.Text = "";
             _status.Text = "Stopped. Your pairing is saved.";
             ShowStoppedSetup();
         }
@@ -1212,15 +1386,15 @@ internal sealed class MainWindow : Form
 
     private void ShowPairing()
     {
-        // Charcoal sections like Settings: setup steps with the QR, the three values, then the key notes.
-        using var dialog = new Form { Text = "Pair your iPhone", StartPosition = FormStartPosition.CenterParent, Font = Font, BackColor = Canvas, ForeColor = TextColor };
+        // Charcoal sections like Settings: the three values, then the QR code with the key notes.
+        using var dialog = new Form { Text = "Set up your iPhone", StartPosition = FormStartPosition.CenterParent, Font = Font, BackColor = Canvas, ForeColor = TextColor };
         var width = LogicalToDeviceUnits(700);
-        var notes = new Label { AutoSize = true, MaximumSize = new Size(width - LogicalToDeviceUnits(380), 0), Margin = Padding.Empty, Anchor = AnchorStyles.Left };
+        var notes = new Label { AutoSize = true, MaximumSize = new Size(width - LogicalToDeviceUnits(240), 0), Margin = Padding.Empty, Anchor = AnchorStyles.Left };
         if (_demo)
         {
             notes.Text = "SendURL, ReceiveURL and Auth Key are hidden in demo mode.";
             dialog.ClientSize = new Size(width, LogicalToDeviceUnits(120));
-            dialog.Controls.Add(new RoundedPane(notes) { Caption = "Pair your iPhone", Padding = new Padding(15, 24, 15, 12), Margin = new Padding(18) });
+            dialog.Controls.Add(new RoundedPane(notes) { Caption = "Set up your iPhone", Padding = new Padding(15, 24, 15, 12), Margin = new Padding(18) });
             dialog.ShowDialog(this);
             return;
         }
@@ -1232,8 +1406,8 @@ internal sealed class MainWindow : Form
                 : $"Root certificate SHA-256 (compare before trusting):\r\n{_identity.Fingerprint}\r\nRoot name: {_identity.Authority.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false)}\r\nInstalling this root grants trust beyond EasyClipboard. See docs/shortcut.md for verification and removal.";
             // Tailscale needs only the setup code; the Developer mode networks also need connection and certificate details.
             notes.Text = TailscaleMode
-                ? "Auth Key works like a password for your clipboard. Keep it private. If it leaks, replace it and run \"First time Setup\" again. Your old Shortcuts stop working until you do.\r\n\r\nTailscale encrypts the connection between your devices, so no certificate profile is needed."
-                : $"{network}\r\n\r\n{trust}\r\n\r\nAuth Key works like a password for your clipboard. Keep it private.";
+                ? "Scan this with \"First time Setup\" on your iPhone.\r\n\r\nAuth Key works like a password for your clipboard. Keep it private. If it leaks, replace it and run \"First time Setup\" again. Your old Shortcuts stop working until you do.\r\n\r\nTailscale encrypts the connection between your devices, so no certificate profile is needed."
+                : $"Scan this with \"First time Setup\" on your iPhone.\r\n\r\n{network}\r\n\r\n{trust}\r\n\r\nAuth Key works like a password for your clipboard. Keep it private.";
         }
         Panel Section(string title, Control contents)
         {
@@ -1241,39 +1415,14 @@ internal sealed class MainWindow : Form
             return new RoundedPane(contents) { Caption = title, AccessibleName = title, AccessibleRole = AccessibleRole.Grouping, Padding = new Padding(15, 24, 15, 12), Margin = new Padding(0, 0, 0, 12) };
         }
 
-        // 1. Steps beside the QR code.
+        // The QR code, bottom left of the window.
         var qrSide = LogicalToDeviceUnits(150);
         var qr = new PictureBox { Size = new Size(qrSide, qrSide), SizeMode = PictureBoxSizeMode.CenterImage, BackColor = Color.White, Margin = new Padding(0, 0, 16, 0), AccessibleName = "Setup code QR" };
-        var steps = new Label
-        {
-            Text = "",
-            AutoSize = true, Margin = new Padding(0, 4, 0, 0)
-        };
         var mono = new Font("Consolas", Font.Size * 0.9f);
         var bold = new Font(Font, FontStyle.Bold);
         dialog.Disposed += (_, _) => { mono.Dispose(); bold.Dispose(); qr.Image?.Dispose(); };
-        // Same order as the screens "First time Setup" shows on the iPhone: its heading in bold, then what to do.
-        steps.Text = "Run \"First time Setup\" on your iPhone, then on each screen:";
-        steps.Margin = new Padding(0, 0, 0, 6);
-        var stepTable = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = Padding.Empty };
-        stepTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        stepTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        (string Heading, string Action)[] screens =
-        [
-            ("1. Pick Your PC that installed EasyClipboard", "Choose this PC."),
-            ("2. Setup Instructions", "Tap OK, then scan the code below."),
-            ("3. PC Name, SendURL, ReceiveURL, Auth Key", "Check they match Setup values, tap Done."),
-            ("4. Are these details correct?", "Tap Save."),
-        ];
-        for (var index = 0; index < screens.Length; index++)
-        {
-            stepTable.Controls.Add(new Label { Text = screens[index].Heading, Font = bold, AutoSize = true, Margin = new Padding(0, 2, 14, 2) }, 0, index);
-            stepTable.Controls.Add(new Label { Text = screens[index].Action, AutoSize = true, Margin = new Padding(0, 2, 0, 2) }, 1, index);
-        }
-        var stepStack = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Padding.Empty, Dock = DockStyle.Fill }; // Fill so the pane's padding applies
-        stepStack.Controls.AddRange([steps, stepTable]);
 
-        // 2. The three values, named like the Shortcut fields, with Copy all for the full setup code.
+        // 2. The three values, named like the Shortcut fields.
         var values = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = Padding.Empty };
         values.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         values.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -1284,15 +1433,14 @@ internal sealed class MainWindow : Form
             values.Controls.Add(new Label { Text = names[index], Font = bold, AutoSize = true, Margin = new Padding(0, 4, 16, 4) }, 0, index);
             values.Controls.Add(valueLabels[index] = new Label { Font = mono, AutoSize = true, Margin = new Padding(0, 5, 0, 4) }, 1, index);
         }
-        var copyAll = Button("Copy all");
-        copyAll.Margin = new Padding(0, 10, 0, 0);
         var valueStack = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = Padding.Empty, Dock = DockStyle.Fill };
-        valueStack.Controls.AddRange([values, copyAll]);
 
-        // 3. Key notes with Replace on the right.
+        // Replace pairing key sits under the values it changes.
         var revoke = Button("Replace pairing key");
         revoke.AutoSize = true;
-        revoke.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+        revoke.Margin = new Padding(0, 10, 0, 0);
+        Paint(revoke, Danger, Color.White); // red: it replaces the key, so every Shortcut needs "First time Setup" again
+        valueStack.Controls.AddRange([values, revoke]);
         var keyRow = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = Padding.Empty, Dock = DockStyle.Fill };
         keyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         keyRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -1303,7 +1451,6 @@ internal sealed class MainWindow : Form
         keyText.Controls.Add(notes);
         keyRow.Controls.Add(qr, 0, 0); // QR bottom left
         keyRow.Controls.Add(keyText, 1, 0);
-        keyRow.Controls.Add(revoke, 2, 0);
 
         void ShowSetupCode()
         {
@@ -1315,15 +1462,7 @@ internal sealed class MainWindow : Form
             var parts = code?.Split('\n'); // header, SendURL, ReceiveURL, Auth Key
             for (var index = 0; index < 3; index++)
                 valueLabels[index].Text = parts is null ? (index == 0 ? "Pick a network on the main window first." : "") : parts[index + 1];
-            copyAll.Enabled = code is not null;
-            copyAll.Text = "Copy all";
         }
-        copyAll.Click += (_, _) =>
-        {
-            if (SetupCode() is not { } code) return;
-            try { Clipboard.SetText(code); copyAll.Text = "Copied"; }
-            catch (System.Runtime.InteropServices.ExternalException) { copyAll.Text = "Try again"; }
-        };
         revoke.Click += (_, _) => Guard(() =>
         {
             _identity.RotateToken();
@@ -1333,21 +1472,22 @@ internal sealed class MainWindow : Form
         Update();
         ShowSetupCode();
 
-        var sections = new[] { Section("Set up your iPhone", stepStack), Section("Setup values", valueStack), Section(TailscaleMode ? "Setup code" : "Setup code and connection", keyRow) };
+        var sections = new[] { Section("Setup values", valueStack), Section(TailscaleMode ? "Setup code" : "Setup code and connection", keyRow) };
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = sections.Length, Padding = new Padding(18, 14, 18, 6), BackColor = Canvas };
         var height = layout.Padding.Vertical;
         foreach (var section in sections)
         {
             // Fixed row heights from each section's contents (auto-sizing docked panes here can loop).
             var inner = section.Controls[0];
-            var rowHeight = inner.GetPreferredSize(new Size(width - LogicalToDeviceUnits(66), 0)).Height + section.Padding.Vertical + section.Margin.Vertical + LogicalToDeviceUnits(6);
+            var contentHeight = inner.GetPreferredSize(new Size(width - LogicalToDeviceUnits(66), 0)).Height;
+            var rowHeight = contentHeight + section.Padding.Vertical + section.Margin.Vertical + LogicalToDeviceUnits(6);
             layout.RowStyles.Add(new RowStyle(SizeType.Absolute, rowHeight));
             layout.Controls.Add(section);
             height += rowHeight;
         }
         dialog.ClientSize = new Size(width, height);
         dialog.Controls.Add(layout);
-        dialog.Shown += (_, _) => copyAll.Focus();
+        dialog.Shown += (_, _) => dialog.ActiveControl = null; // nothing focused, so a stray Enter can't replace the key
         dialog.ShowDialog(this);
     }
 
@@ -1415,8 +1555,8 @@ internal sealed class MainWindow : Form
             {
                 using var stream = new MemoryStream(png);
                 using var image = Image.FromStream(stream);
-                // Keep only a screen-sized copy. Copy Again reads the original PNG from disk.
-                var scale = Math.Min(1.0, 1024.0 / Math.Max(image.Width, image.Height));
+                // A copy sharp enough to zoom into, capped to bound memory. Copy Again reads the original PNG from disk.
+                var scale = Math.Min(1.0, 4096.0 / Math.Max(image.Width, image.Height));
                 var width = Math.Max(1, (int)Math.Round(image.Width * scale));
                 var height = Math.Max(1, (int)Math.Round(image.Height * scale));
                 _image.Image = new Bitmap(image, width, height);
@@ -1490,7 +1630,7 @@ internal sealed class MainWindow : Form
             return;
         }
         using var service = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\Tailscale");
-        _tailscaleStatus.Text = service is null ? "Tailscale not installed" : "Tailscale not connected";
+        _tailscaleStatus.Text = service is null ? "Tailscale isn't installed" : "Tailscale is off. Open Tailscale to connect.";
     }
 
     private void ShowStoppedSetup()
@@ -1499,14 +1639,14 @@ internal sealed class MainWindow : Form
         {
             _setup.Text = "SendURL\t[receiver address hidden]\r\nReceiveURL\t[receiver address hidden]\r\n\r\nHistory folder\t%LOCALAPPDATA%\\EasyClipboard";
             _status.Text = _demoReceiving ? "Receiving (demo only)." : "Stopped (demo only).";
-            _connection.Text = "Phone requests: off in demo.";
+            _connection.Text = "Demo: nothing is received.";
             return;
         }
         _setup.Text = TailscaleMode
-        ? "1. Connect Tailscale on this PC and your iPhone, signed in to the same account.\r\n2. Pick this PC's Tailscale address above, then press ▶.\r\n3. First time? Open Pairing / setup, run \"First time Setup\" on your iPhone and scan the code.\r\n\r\nTailscale encrypts everything between your devices.\r\nClosing this window keeps receiving in the tray. Use Quit there to stop."
+        ? "1. Connect Tailscale on this PC and your iPhone, signed in to the same account.\r\n2. Pick this PC's Tailscale address above, then press ▶.\r\n3. First time? Open Set up iPhone, run \"First time Setup\" on your iPhone and scan the code.\r\n\r\nTailscale encrypts everything between your devices.\r\nClosing this window keeps receiving in the tray. Use Quit there to stop."
         : HomeMode
-        ? $"1. Keep the iPhone and laptop on the same house Wi-Fi / LAN.\r\n2. Select the laptop's active address above, then Start receiving.\r\n3. Open Pairing / setup for the key, and follow docs/shortcut.md.\r\n\r\n{(HomeHttp ? "HTTP mode needs no iPhone profile. Content and pairing key are unencrypted." : "HTTPS mode requires the verified local certificate profile.")}\r\nClosing this window keeps receiving in the tray. Use Quit there to stop."
-        : "1. Start the private hotspot.\r\n2. Open Pairing / setup for Wi-Fi credentials and certificate trust.\r\n3. Follow docs/shortcut.md.\r\n\r\nClosing this window keeps receiving in the tray. Use Quit there to stop.";
+        ? $"1. Keep the iPhone and laptop on the same house Wi-Fi / LAN.\r\n2. Select the laptop's active address above, then Start receiving.\r\n3. Open Set up iPhone for the key, and follow docs/shortcut.md.\r\n\r\n{(HomeHttp ? "HTTP mode needs no iPhone profile. Content and pairing key are unencrypted." : "HTTPS mode requires the verified local certificate profile.")}\r\nClosing this window keeps receiving in the tray. Use Quit there to stop."
+        : "1. Start the private hotspot.\r\n2. Open Set up iPhone for Wi-Fi credentials and certificate trust.\r\n3. Follow docs/shortcut.md.\r\n\r\nClosing this window keeps receiving in the tray. Use Quit there to stop.";
         _status.Text = ""; // the header already says Stopped and the steps above say what to do
     }
     private static void StyleTextBox(TextBox box)
@@ -1519,6 +1659,13 @@ internal sealed class MainWindow : Form
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr window, int message, int count, int[] stops);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+    private const int WmSetRedraw = 0x000B;
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr window, string appName, string? idList);
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     // Tab row: paints itself and its tabs in one off-screen pass, so the sliding tabs show one clean frame at a time.
     private sealed class CompositedTable : TableLayoutPanel
@@ -1588,21 +1735,32 @@ internal sealed class MainWindow : Form
 
     private static Button Button(string text, bool receiverAction = false, bool iconOnly = false)
     {
-        var button = new ReadableButton { Text = text, AutoSize = true, Margin = new Padding(0, 3, 9, 8), IconOnly = iconOnly };
-        if (SystemInformation.HighContrast) return button;
+        var button = new ReadableButton { Text = text, AutoSize = true, Margin = new Padding(0, 3, 9, 8), IconOnly = iconOnly, ReceiverAction = receiverAction };
+        StyleButton(button);
+        return button;
+    }
+
+    // Theme colours for a plain button; run again by the live theme switch.
+    private static void StyleButton(ReadableButton button)
+    {
+        var receiverAction = button.ReceiverAction;
+        if (SystemInformation.HighContrast) return;
         button.FlatStyle = FlatStyle.Flat;
         button.FlatAppearance.BorderSize = 0;
         if (Program.LightTheme)
         {
-            button.MinimumSize = new Size(100, 34);
+            if (!button.IconOnly) button.MinimumSize = new Size(100, 34);
+            button.Region?.Dispose();
+            button.Region = null; // light buttons draw their own rounded shape
             button.BackColor = receiverAction ? Color.FromArgb(207, 207, 207) : Surface;
             button.ForeColor = TextColor;
             button.UseVisualStyleBackColor = false;
             button.FlatAppearance.MouseOverBackColor = receiverAction ? Color.FromArgb(195, 195, 195) : Color.FromArgb(232, 232, 232);
             button.FlatAppearance.MouseDownBackColor = receiverAction ? Color.FromArgb(185, 185, 185) : Color.FromArgb(222, 222, 222);
-            return button; // light buttons paint their own rounded shape; a clip region would shave the border
+            return; // light buttons paint their own rounded shape; a clip region would shave the border
         }
-        RoundButtonCorners(button);
+        if (!button.Rounded) { RoundButtonCorners(button); button.Rounded = true; }
+        else RoundRegion(button); // back from light: round it again now, not only on the next resize
         var fill = receiverAction ? Color.FromArgb(65, 65, 65) : SelectionColor;
         button.BackColor = fill;
         button.ForeColor = TextColor;
@@ -1610,7 +1768,22 @@ internal sealed class MainWindow : Form
         button.UseVisualStyleBackColor = false;
         button.FlatAppearance.MouseOverBackColor = ControlPaint.Light(fill, 0.12f);
         button.FlatAppearance.MouseDownBackColor = ControlPaint.Dark(fill, 0.12f);
-        return button;
+    }
+
+    // Button colours by purpose. Blue sets something up, red replaces or destroys, inverted jumps somewhere;
+    // everything else stays plain grey. Blue and red are dark enough for white text (above 4.5:1 contrast).
+    private static Color Accent => Program.LightTheme ? Color.FromArgb(0, 95, 184) : Color.FromArgb(30, 58, 110); // blue; navy in dark mode
+    private static Color Danger => Color.FromArgb(196, 43, 28);
+    private static Color Inverted => Program.LightTheme ? Color.FromArgb(28, 28, 30) : Color.FromArgb(242, 242, 242);
+
+    private static void Paint(Button button, Color fill, Color text)
+    {
+        if (SystemInformation.HighContrast) return; // keep the system colours
+        button.BackColor = button.FlatAppearance.BorderColor = fill;
+        button.ForeColor = text;
+        var dark = fill.GetBrightness() < 0.5f;
+        button.FlatAppearance.MouseOverBackColor = dark ? ControlPaint.Light(fill, 0.15f) : ControlPaint.Dark(fill, 0.06f);
+        button.FlatAppearance.MouseDownBackColor = dark ? ControlPaint.Dark(fill, 0.1f) : ControlPaint.Dark(fill, 0.12f);
     }
 
     private static Button SettingsButton(string text, bool primary = false)
@@ -1630,16 +1803,18 @@ internal sealed class MainWindow : Form
 
     private static void RoundButtonCorners(Control button)
     {
-        void UpdateRegion()
-        {
-            if (button.Width < 10 || button.Height < 10) return;
-            using var outline = new System.Drawing.Drawing2D.GraphicsPath();
-            outline.AddRoundedRectangle(button.ClientRectangle, new Size(10, 10));
-            button.Region = new Region(outline);
-        }
+        button.SizeChanged += (_, _) => RoundRegion(button);
+        RoundRegion(button);
+    }
 
-        button.SizeChanged += (_, _) => UpdateRegion();
-        UpdateRegion();
+    // Clip a dark-theme button to rounded corners; light buttons draw their own shape.
+    private static void RoundRegion(Control button)
+    {
+        if (button.Width < 10 || button.Height < 10 || Program.LightTheme) return;
+        using var outline = new System.Drawing.Drawing2D.GraphicsPath();
+        outline.AddRoundedRectangle(button.ClientRectangle, new Size(10, 10));
+        button.Region?.Dispose();
+        button.Region = new Region(outline);
     }
 
     private static Color DisabledText => Program.LightTheme ? Color.FromArgb(102, 102, 102) : Color.FromArgb(155, 155, 155);
@@ -1650,6 +1825,10 @@ internal sealed class MainWindow : Form
         // Icon-only buttons (the settings gear) show no box until hovered.
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal bool IconOnly { get; init; }
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal bool ReceiverAction { get; init; }
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        internal bool Rounded { get; set; }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -1737,36 +1916,6 @@ internal sealed class MainWindow : Form
             var textLeft = position.X + glyph.Width + 3;
             TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(textLeft, 0, Width - textLeft, Height), DisabledText,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-        }
-    }
-
-    private sealed class AppearanceRadio : RadioButton
-    {
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            if (SystemInformation.HighContrast)
-            {
-                base.OnPaint(e);
-                return;
-            }
-
-            var color = Enabled ? TextColor : DisabledText;
-            var size = LogicalToDeviceUnits(13);
-            var ring = new Rectangle(1, (Height - size) / 2, size, size);
-            e.Graphics.Clear(BackColor);
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using var pen = new Pen(color);
-            e.Graphics.DrawEllipse(pen, ring);
-            if (Checked)
-            {
-                using var dot = new SolidBrush(color);
-                var inset = LogicalToDeviceUnits(4);
-                e.Graphics.FillEllipse(dot, Rectangle.Inflate(ring, -inset, -inset));
-            }
-            var text = Rectangle.FromLTRB(ring.Right + LogicalToDeviceUnits(4), 0, Width, Height);
-            TextRenderer.DrawText(e.Graphics, Text, Font, text, color, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-            if (Focused && ShowFocusCues)
-                ControlPaint.DrawFocusRectangle(e.Graphics, text, color, BackColor);
         }
     }
 
