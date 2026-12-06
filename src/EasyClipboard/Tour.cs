@@ -90,7 +90,7 @@ internal sealed class Tour : IDisposable
         public CloseButton()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.Selectable, true);
-            Size = new Size(26, 26);
+            Size = UiScale.Px(26, 26);
             Cursor = Cursors.Hand;
             TabStop = true;
             AccessibleRole = AccessibleRole.PushButton;

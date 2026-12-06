@@ -64,7 +64,7 @@ internal sealed class WrapTab : Control
     {
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
             ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
-        Size = new Size(42, 36); // icon body 32 wide plus a small flare each side
+        Size = UiScale.Px(42, 36); // icon body 32 wide plus a small flare each side (system DPI until the handle exists, like LogicalToDeviceUnits)
         Margin = Padding.Empty;
         Cursor = Cursors.Hand;
         TabStop = true;
@@ -111,6 +111,10 @@ internal sealed class WrapTab : Control
             shape.CloseFigure();
             using var fill = new SolidBrush(ActiveColor);
             graphics.FillPath(fill, shape);
+            // Eliminate the 1 px anti-alias seam along the bottom edge under the tab body without protruding past the flare.
+            graphics.SmoothingMode = SmoothingMode.None;
+            graphics.FillRectangle(fill, FlushLeft ? 0 : left, Height - 1, FlushLeft ? right : right - left, 1);
+            graphics.SmoothingMode = SmoothingMode.AntiAlias;
         }
         else if (_hover && !SystemInformation.HighContrast)
         {

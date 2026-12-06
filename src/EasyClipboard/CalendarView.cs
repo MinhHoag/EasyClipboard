@@ -18,6 +18,10 @@ internal sealed class CalendarView : Control
     private readonly System.Windows.Forms.Timer _animation = new() { Interval = 15 };
     private double _target;
     private long _lastFrame;
+    // Seven-day mode: relative day column widths, equal by default. Dragging a divider moves weight between its two
+    // neighbours; columns always fill ContentWidth, so they scale with the window.
+    private readonly double[] _weights = [.. Enumerable.Repeat(1.0 / 7.0, 7)];
+    private int _dragDivider = -1; // 1..6 while a divider is being dragged
 
     public event Action<HistoryEntry>? Activated;
     public event Action? WeekChanged;
@@ -38,6 +42,7 @@ internal sealed class CalendarView : Control
         ForeColor = Ink;
         AccessibleName = "Clipboard calendar";
         AccessibleRole = AccessibleRole.Grouping;
+        _scroll.SmallChange = Px(40);
         Controls.Add(_scroll);
         _scroll.ValueChanged += (_, _) => Invalidate();
         _scroll.Scroll += (_, _) => { _animation.Stop(); _target = _scroll.Value; };
@@ -111,6 +116,68 @@ internal sealed class CalendarView : Control
     private bool SingleDay => ContentWidth / 7 < Px(110);
     private DateTime[] Week => Enumerable.Range(0, 7).Select(offset => _weekStart.AddDays(offset)).ToArray();
     private DateTime[] CardDays => SingleDay ? [_selected] : Week;
+    private int MinColumn => Px(70);
+
+    // Left edge of a day column (Edge(7) == ContentWidth). Seven-day mode uses the weights; the single-day header
+    // strip stays equal.
+    private int Edge(int column)
+    {
+        var equal = SingleDay;
+        double before = 0, total = 0;
+        for (var i = 0; i < 7; i++)
+        {
+            var weight = equal ? 1 : _weights[i];
+            if (i < column) before += weight;
+            total += weight;
+        }
+        return (int)Math.Round(ContentWidth * before / total);
+    }
+
+    private int ColumnAt(int x)
+    {
+        for (var column = 6; column > 0; column--) if (x >= Edge(column)) return column;
+        return 0;
+    }
+
+    // The divider (1..6, left of that day) within a few pixels of x, or -1.
+    private int DividerAt(Point point)
+    {
+        if (SingleDay || point.X >= ContentWidth) return -1;
+        for (var divider = 1; divider < 7; divider++) if (Math.Abs(point.X - Edge(divider)) <= Px(4)) return divider;
+        return -1;
+    }
+
+    // Back to seven equal columns (MainWindow calls this on every tab switch).
+    public void ResetColumnSizes()
+    {
+        _dragDivider = -1;
+        if (_weights.All(weight => weight == 1.0 / 7.0)) return;
+        Array.Fill(_weights, 1.0 / 7.0);
+        _layoutKey = null; // re-wrap the cards; photo thumbnails redraw at their new size on the next paint
+        Invalidate();
+    }
+
+    private void DragDivider(int x)
+    {
+        int divider = _dragDivider, left = Edge(divider - 1), right = Edge(divider + 1);
+        if (right - left < MinColumn * 2) return;
+        var position = Math.Clamp(x, left + MinColumn, right - MinColumn);
+        if (position == Edge(divider)) return;
+        var pair = _weights[divider - 1] + _weights[divider];
+        _weights[divider - 1] = pair * (position - left) / (right - left);
+        _weights[divider] = pair - _weights[divider - 1];
+        _layoutKey = null;
+        Invalidate();
+        Update(); // repaint now, so the columns follow the mouse
+    }
+
+    protected override void OnDpiChangedAfterParent(EventArgs e)
+    {
+        base.OnDpiChangedAfterParent(e);
+        _scroll.SmallChange = Px(40);
+        _layoutKey = null; // pads and minimum sizes are in device pixels
+        Invalidate();
+    }
 
     protected override void OnFontChanged(EventArgs e)
     {
@@ -126,13 +193,14 @@ internal sealed class CalendarView : Control
     {
         _cards = [];
         var days = CardDays;
-        var columnWidth = ContentWidth / days.Length;
         var pad = Px(8);
         var tabHeight = SmallFont.Height + Px(8);
         var tallest = 0;
         for (var column = 0; column < days.Length; column++)
         {
-            var x = column * columnWidth + pad;
+            var left = days.Length == 1 ? 0 : Edge(column);
+            var columnWidth = (days.Length == 1 ? ContentWidth : Edge(column + 1)) - left;
+            var x = left + pad;
             var width = Math.Max(Px(40), columnWidth - pad * 2);
             var y = pad + Px(4);
             foreach (var entry in EntriesOn(days[column]))
@@ -174,14 +242,14 @@ internal sealed class CalendarView : Control
         if (!Equals(layoutKey, _layoutKey)) { LayoutCards(graphics); _layoutKey = layoutKey; }
         graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         var week = Week;
-        var headerWidth = ContentWidth / 7;
         using var stripe = new Pen(Stripe);
 
         if (!SingleDay)
         {
             using var tint = new SolidBrush(SelectedColumn);
-            graphics.FillRectangle(tint, (int)(_selected - _weekStart).TotalDays * headerWidth, HeaderHeight, headerWidth, ClientSize.Height);
-            for (var column = 1; column < 7; column++) graphics.DrawLine(stripe, column * headerWidth, HeaderHeight, column * headerWidth, ClientSize.Height);
+            var selected = (int)(_selected - _weekStart).TotalDays;
+            graphics.FillRectangle(tint, Edge(selected), HeaderHeight, Edge(selected + 1) - Edge(selected), ClientSize.Height);
+            for (var column = 1; column < 7; column++) graphics.DrawLine(stripe, Edge(column), HeaderHeight, Edge(column), ClientSize.Height);
         }
 
         // Cards first; the solid day strip is painted over them so nothing scrolls through it.
@@ -212,7 +280,8 @@ internal sealed class CalendarView : Control
         for (var column = 0; column < 7; column++)
         {
             var day = week[column];
-            var x = column * headerWidth;
+            var x = Edge(column);
+            var headerWidth = Edge(column + 1) - x;
             var count = EntriesOn(day).Count;
             var y = Px(8);
             TextRenderer.DrawText(graphics, day.ToString("ddd"), SmallFont, new Rectangle(x, y, headerWidth, SmallFont.Height), Muted, center);
@@ -364,9 +433,15 @@ internal sealed class CalendarView : Control
     {
         base.OnMouseDown(e);
         Focus();
-        if (e.Button != MouseButtons.Left || e.Y >= HeaderHeight) return;
-        var column = Math.Clamp(e.X / Math.Max(1, ContentWidth / 7), 0, 6);
-        _selected = _weekStart.AddDays(column);
+        if (e.Button != MouseButtons.Left) return;
+        if (DividerAt(e.Location) is var divider and > 0)
+        {
+            _dragDivider = divider;
+            Capture = true;
+            return;
+        }
+        if (e.Y >= HeaderHeight || e.X >= ContentWidth) return;
+        _selected = _weekStart.AddDays(ColumnAt(e.X));
         _scroll.Value = 0;
         Invalidate();
     }
@@ -380,7 +455,22 @@ internal sealed class CalendarView : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        Cursor = CardAt(e.Location) is null ? Cursors.Default : Cursors.Hand;
+        if (_dragDivider > 0) { DragDivider(e.X); return; }
+        Cursor = DividerAt(e.Location) > 0 ? Cursors.SizeWE : CardAt(e.Location) is null ? Cursors.Default : Cursors.Hand;
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (_dragDivider < 0) return;
+        _dragDivider = -1;
+        Capture = false;
+    }
+
+    protected override void OnMouseCaptureChanged(EventArgs e)
+    {
+        base.OnMouseCaptureChanged(e);
+        if (!Capture) _dragDivider = -1;
     }
 
     private int MaxScroll => Math.Max(0, _scroll.Maximum - _scroll.LargeChange + 1);
