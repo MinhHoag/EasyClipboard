@@ -14,7 +14,10 @@ internal sealed class ZoomPicture : Control
 
     public ZoomPicture()
     {
-        SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        AccessibleName = "Photo preview";
+        AccessibleDescription = "Plus and minus zoom, arrows pan, Home fits the photo.";
+        TabStop = true;
+        SetStyle(ControlStyles.Selectable | ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
     }
 
     // The owner keeps disposing the image, as it did with PictureBox.
@@ -51,6 +54,33 @@ internal sealed class ZoomPicture : Control
         e.Graphics.InterpolationMode = _zoom > 2 ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBicubic; // crisp pixels when close up
         e.Graphics.PixelOffsetMode = PixelOffsetMode.Half;
         e.Graphics.DrawImage(_image, (float)x, (float)y, (float)(_image.Width * scale), (float)(_image.Height * scale));
+        base.OnPaint(e);
+        if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -2, -2));
+    }
+
+    protected override bool IsInputKey(Keys keyData) => (keyData & Keys.KeyCode) is
+        Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Home || base.IsInputKey(keyData);
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (_image is null || ViewScale <= 0) return;
+        var step = (float)(32 / ViewScale);
+        switch (e.KeyCode)
+        {
+            case Keys.Oemplus: case Keys.Add: _zoom = Math.Min(MaxZoom, _zoom * 1.25); break;
+            case Keys.OemMinus: case Keys.Subtract: _zoom = Math.Max(1, _zoom / 1.25); break;
+            case Keys.Left: _center.X -= step; break;
+            case Keys.Right: _center.X += step; break;
+            case Keys.Up: _center.Y -= step; break;
+            case Keys.Down: _center.Y += step; break;
+            case Keys.Home: case Keys.D0: _zoom = 1; break;
+            default: return;
+        }
+        Cursor = _zoom > 1 ? Cursors.SizeAll : Cursors.Default;
+        Clamp();
+        Invalidate();
+        e.SuppressKeyPress = true;
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
@@ -72,6 +102,7 @@ internal sealed class ZoomPicture : Control
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        Focus();
         _dragFrom = e.Location;
     }
 

@@ -14,6 +14,7 @@ internal sealed class HistoryList : ScrollableControl
     private bool _settingOffset;
 
     public event EventHandler? SelectedIndexChanged;
+    public int EntryCount => _entries.Count;
     public HistoryEntry? SelectedItem => _selectedIndex >= 0 ? _entries[_selectedIndex] : null;
     private int RowHeight => Font.Height + (int)Math.Round(10 * DeviceDpi / 96.0);
     private int Offset => -AutoScrollPosition.Y;
@@ -65,7 +66,7 @@ internal sealed class HistoryList : ScrollableControl
         _entries.Clear();
         _entries.AddRange(entries);
         _selectedIndex = _entries.FindIndex(entry => entry.Id == selectedId);
-        if (_selectedIndex < 0 && _entries.Count > 0) _selectedIndex = 0;
+        // Leave the preview unloaded until the user selects a clip.
         BuildRows();
         var newTop = _entries.FindIndex(entry => entry.Id == topId);
         SetOffset(wasAtTop ? 0 : newTop >= 0 ? RowOf(newTop) * RowHeight + withinRow : Offset);
@@ -120,7 +121,8 @@ internal sealed class HistoryList : ScrollableControl
             const TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
                 TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix;
             var text = selected ? selectionText : ForeColor;
-            var dim = highContrast ? text : Color.FromArgb((text.R * 2 + BackColor.R) / 3, (text.G * 2 + BackColor.G) / 3, (text.B * 2 + BackColor.B) / 3);
+            var background = selected ? selection : BackColor;
+            var dim = highContrast ? text : Color.FromArgb((text.R * 2 + background.R) / 3, (text.G * 2 + background.G) / 3, (text.B * 2 + background.B) / 3);
             var column = _whenWidth;
             var inner = Rectangle.Inflate(bounds, -4, 0);
             TextRenderer.DrawText(e.Graphics, _entries[index].When, Font, inner with { Width = column }, dim, flags);

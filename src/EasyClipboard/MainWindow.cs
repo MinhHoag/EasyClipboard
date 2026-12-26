@@ -29,6 +29,26 @@ internal sealed class MainWindow : Form
     private readonly CheckBox _allowFetch = new() { Enabled = false };
     private bool _fetchAllowed;
     private bool _closeToTray; // on by default; the user can turn it off in Settings
+    private bool _startMinimized; // on by default; the user can turn it off in Settings
+    private bool _startHidden; // suppresses the initial Show() so the app starts in the tray
+    private bool _startReceivingOnHiddenLaunch;
+    private bool _wantTailscale;
+    private int _retryAttempt;
+    private long _retryAt;
+    internal static int RetrySeconds(int attempt) => Math.Min(60, 3 << Math.Min(5, attempt));
+
+    private void ScheduleRetry()
+    {
+        if (!_wantTailscale || _quitting) return;
+        var seconds = RetrySeconds(_retryAttempt++);
+        _retryAt = Environment.TickCount64 + seconds * 1000;
+        _status.Text = $"Waiting for Tailscale. Retrying in {seconds} seconds. Choose Stop to cancel.";
+        UpdateReceiverControls();
+    }
+
+    private bool _startMinimizedToTaskbar; // when Start minimized is on but Close to tray is off
+    private bool _deferShowExtras; // waits until first restore from taskbar before showing tour / update prompt
+    internal const string StartMinimizedOffFile = "start-minimized-off";
     private string _receivingIntro = ""; // the Home pane's top lines while receiving; history lines follow
     private ReceiverServer? _server;
     private HotspotBinding? _binding;
@@ -56,7 +76,7 @@ internal sealed class MainWindow : Form
     private readonly HistoryList _items = new() { Dock = DockStyle.Fill };
     private readonly RadioButton _imagesOnly = new() { Text = "Images", AutoSize = true };
     private readonly RadioButton _textOnly = new() { Text = "Text", AutoSize = true };
-    private readonly TextBox _text = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
+    private readonly PreviewTextBox _text = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
     private readonly ZoomPicture _image = new() { Dock = DockStyle.Fill, Visible = false, BackColor = Surface };
     private readonly Label _status = new() { AutoSize = true, Dock = DockStyle.Top };
     // Small dim line over the preview: when the item was saved and what kind it is.
@@ -102,9 +122,10 @@ internal sealed class MainWindow : Form
         foreach (var line in new[] { _status, _connection })
         {
             line.TextChanged += (_, _) => { if (line.Text.EndsWith('.')) line.Text = line.Text.TrimEnd('.'); line.Visible = line.Text.Length > 0; };
+            line.LiveSetting = System.Windows.Forms.Automation.AutomationLiveSetting.Polite;
+            line.TextChanged += (_, _) => { if (line.IsHandleCreated && line.Visible) line.AccessibilityObject.RaiseLiveRegionChanged(); };
             line.Text = line.Text.TrimEnd('.'); // the starting text was set before this hook
         }
-        HandleCreated += (_, _) => UpdateReceiverControls();
         Disposed += (_, _) =>
         {
             foreach (var trayIcon in _trayIcons.Values) trayIcon.Dispose();
@@ -152,7 +173,7 @@ internal sealed class MainWindow : Form
         _preview = dataRoot is not null;
         _demo = demo;
         _identity = new Identity(dataRoot ?? LocalFiles.DefaultRoot);
-        _bank = new HistoryBank(dataRoot ?? LocalFiles.DefaultRoot);
+        _bank = new HistoryBank(dataRoot ?? LocalFiles.DefaultRoot, background: !_preview);
         if (demo)
             try { DemoHistory.Reset(_bank); } // same sample week every launch, in the demo's own folder
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
@@ -160,6 +181,11 @@ internal sealed class MainWindow : Form
         _developerUnlocked = File.Exists(_rememberDeveloperPath);
         _fetchAllowed = !File.Exists(Path.Combine(_bank.Root, "fetch-disabled")); // on by default
         _closeToTray = !File.Exists(Path.Combine(_bank.Root, "close-to-tray-off"));
+        _startMinimized = !File.Exists(Path.Combine(_bank.Root, StartMinimizedOffFile));
+        (_startHidden, _startMinimizedToTaskbar) = ResolveStartupVisibility(_bank.Root, _preview, _demo, rebuilt);
+        _startReceivingOnHiddenLaunch = _startHidden && startReceiving;
+        _deferShowExtras = _startMinimizedToTaskbar;
+        if (_startMinimizedToTaskbar) WindowState = FormWindowState.Minimized;
         _hotspot = new HotspotHost(false) { Ssid = _identity.Ssid, Password = _identity.WifiPassword };
         _clipboard = new WindowsClipboard(this);
         _transfers = new TransferService(_bank, _clipboard);
@@ -234,12 +260,14 @@ internal sealed class MainWindow : Form
         _blink.Tick += (_, _) => _dot.ForeColor = _dot.ForeColor == StartColor ? dimStart : StartColor;
         var network = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty }; // no outer margin, so it lines up with Set up iPhone
         _mode.Items.AddRange(["Home Wi-Fi / LAN (HTTP)", "Home Wi-Fi / LAN (HTTPS)", "Private hotspot (HTTPS)", "Tailscale (encrypted tunnel)"]);
+        _mode.AccessibleName = "Connection mode";
+        _interfaces.AccessibleName = "PC network address";
         _mode.SelectedIndex = 3;
         _mode.Visible = _developerUnlocked;
         _interfaces.Visible = !_demo;
         var pairing = Button("Set up iPhone");
-        Paint(pairing, Accent, Color.White); // blue: this is where setup happens
-        _retheme.Add(() => Paint(pairing, Accent, Color.White));
+        PaintButton(pairing, Accent, Color.White); // blue: this is where setup happens
+        _retheme.Add(() => PaintButton(pairing, Accent, Color.White));
         pairing.Click += (_, _) => ShowPairing();
         _refresh.Image = CreateRefreshIcon(LogicalToDeviceUnits(18));
         _retheme.Add(() => SetIcon(_refresh, CreateRefreshIcon(LogicalToDeviceUnits(18))));
@@ -295,6 +323,8 @@ internal sealed class MainWindow : Form
         _refresh.Click += (_, _) => RefreshInterfaces();
         _mode.SelectedIndexChanged += (_, _) =>
         {
+            _wantTailscale = false;
+            _pause.Checked = false;
             _interfaces.Enabled = _refresh.Enabled = HomeMode;
             RefreshInterfaces();
             ShowStoppedSetup();
@@ -341,7 +371,7 @@ internal sealed class MainWindow : Form
         history.Controls.Add(filters, 0, 0);
         history.Controls.Add(_items, 0, 1);
         // Item actions sit on the preview they act on: Copy Again far left, Delete far right.
-        var copy = Button("Copy again");
+        var copy = Button("Copy again", floating: true);
         copy.Click += async (_, _) => { if (_items.SelectedItem is HistoryEntry entry) await CopyEntryAsync(entry); };
         async Task CopyEntryAsync(HistoryEntry entry)
         {
@@ -354,11 +384,11 @@ internal sealed class MainWindow : Form
             }
             catch (Exception) { _status.Text = "Couldn't copy that item. Try again."; }
         }
-        var delete = Button("Delete");
+        var delete = Button("Delete", floating: true);
         // Colour plan A: blue fill for the main action, red fill for the destructive one.
-        Paint(copy, Accent, Color.White);
-        Paint(delete, Danger, Color.White);
-        _retheme.Add(() => { Paint(copy, Accent, Color.White); Paint(delete, Danger, Color.White); });
+        PaintButton(copy, Accent, Color.White);
+        PaintButton(delete, Danger, Color.White);
+        _retheme.Add(() => { PaintButton(copy, Accent, Color.White); PaintButton(delete, Danger, Color.White); });
         delete.Click += (_, _) => { if (_items.SelectedItem is HistoryEntry entry) DeleteEntry(entry); };
         void DeleteEntry(HistoryEntry entry)
         {
@@ -395,6 +425,30 @@ internal sealed class MainWindow : Form
             delete.Location = new Point(previewBody.ClientSize.Width - delete.Width - gap - scrollBar, bottom - delete.Height);
         }
         previewBody.Layout += (_, _) => PlaceItemActions();
+        void Shadows(object? sender, PaintEventArgs e)
+        {
+            if (!copy.Enabled || SystemInformation.HighContrast || sender is not Control content) return;
+            var g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            var unit = content.DeviceDpi / 96f;
+            ReadOnlySpan<byte> opacity = [8, 8, 7, 6, 5, 4, 3, 2, 1, 1];
+            foreach (var button in new[] { copy, delete })
+            {
+                var bounds = (RectangleF)button.Bounds;
+                bounds.Offset(-content.Left, -content.Top + 1.5f * unit);
+                for (int layer = opacity.Length; layer >= 1; layer--)
+                {
+                    var spread = (layer - 0.5f) * unit;
+                    using var path = new System.Drawing.Drawing2D.GraphicsPath();
+                    path.AddRoundedRectangle(RectangleF.Inflate(bounds, spread, spread), new SizeF(5 * unit + spread, 5 * unit + spread));
+                    using var shade = new SolidBrush(Color.FromArgb(opacity[layer - 1], Color.Black));
+                    g.FillPath(shade, path);
+                }
+            }
+        }
+        _image.Paint += Shadows;
+        _text.Paint += Shadows;
+
 
         // Bulk clears sit under the list they clear.
         var clear = Button("Clear history");
@@ -471,7 +525,7 @@ internal sealed class MainWindow : Form
         _postRescale.Add(ResetSplit);
         split.Panel1.Controls.Add(new RoundedPane(history));
         split.Panel2.Controls.Add(new RoundedPane(previewBody));
-        _tips.SetToolTip(_image, "Scroll to zoom. Drag to move. Double-click to fit.");
+        _tips.SetToolTip(_image, "Scroll or use + and - to zoom. Drag or use arrow keys to move. Double-click or press Home to fit.");
         home.Controls.Add(split);
         _calendar = new CalendarView(id => _bank.Find(id)) { Dock = DockStyle.Fill, Margin = Padding.Empty };
         var weekLabel = new Label { AutoSize = true, Anchor = AnchorStyles.Left, BackColor = CalendarView.HeaderColor, ForeColor = TextColor, Font = titleFont, Margin = Pad(10, 0, 12, 0) };
@@ -486,8 +540,8 @@ internal sealed class MainWindow : Form
         var today = Button("This week");
         today.Anchor = AnchorStyles.Right;
         today.Margin = Pad(0, 0, 4, 0);
-        Paint(today, Inverted, Program.LightTheme ? Color.White : Color.FromArgb(20, 20, 20)); // inverted: a jump, not a setting
-        _retheme.Add(() => Paint(today, Inverted, Program.LightTheme ? Color.White : Color.FromArgb(20, 20, 20)));
+        PaintButton(today, Inverted, Program.LightTheme ? Color.White : Color.FromArgb(20, 20, 20)); // inverted: a jump, not a setting
+        _retheme.Add(() => PaintButton(today, Inverted, Program.LightTheme ? Color.White : Color.FromArgb(20, 20, 20)));
         _tips.SetToolTip(previous, previous.AccessibleName);
         _tips.SetToolTip(next, next.AccessibleName);
         previous.Click += (_, _) => _calendar.ShowWeek(_calendar.WeekStart.AddDays(-7));
@@ -650,7 +704,7 @@ internal sealed class MainWindow : Form
         calendarTab.Click += (_, _) => ShowPage(calendarPage.Visible ? home : calendarPage);
         shopTab.Click += (_, _) => ShowPage(customizePage.Visible ? home : customizePage);
         homeTab.Click += (_, _) => ShowPage(home);
-        Shown += (_, _) => _calendar.Preload(); // before the first Calendar click
+        _calendar.VisibleChanged += (_, _) => { if (_calendar.Visible) _calendar.Preload(); };
         // Double-click a calendar card to see it full size in the home preview.
         _calendar.Activated += entry =>
         {
@@ -681,7 +735,7 @@ internal sealed class MainWindow : Form
         SyncFooter();
         layout.Controls.Add(footer);
         _items.SelectedIndexChanged += (_, _) => Preview();
-        VisibleChanged += (_, _) => Preview();
+        VisibleChanged += (_, _) => { Preview(); UpdateReceiverControls(); };
         Resize += (_, _) => Preview();
         _start.Click += async (_, _) =>
         {
@@ -705,20 +759,42 @@ internal sealed class MainWindow : Form
             startup.Click += (_, _) => Guard(() => SetStartWithWindows(!StartsWithWindows));
             menu.Items.Add(startup);
         }
-        menu.Items.Add("Set up iPhone", null, (_, _) => { Show(); ShowPairing(); });
+        menu.Items.Add("Set up iPhone", null, (_, _) => { OpenWindow(); ShowPairing(); });
         _trayRestart.Click += (_, _) => Restart(rebuildSource: _developerUnlocked);
         menu.Items.Add(_trayRestart);
         menu.Items.Add("Quit", null, (_, _) => { _quitting = true; Close(); });
         _tray = new NotifyIcon { Icon = Icon, Text = "EasyClipboard", ContextMenuStrip = menu, Visible = !_preview };
         _tray.DoubleClick += (_, _) => OpenWindow();
         var networkTimer = new System.Windows.Forms.Timer { Interval = 3000 };
-        networkTimer.Tick += (_, _) =>
+        networkTimer.Tick += async (_, _) =>
         {
-            if (!Visible || !TailscaleMode || _starting || _stopRequests > 0) return;
-            if (_server is not null) ShowTailscaleStatus(_binding?.IsPresent() == true);
-            else if (!_interfaces.DroppedDown) RefreshInterfaces();
+            if (_quitting || !TailscaleMode || _starting || _stopRequests > 0 || !_bank.Ready.IsCompletedSuccessfully) return;
+            if (_server is not null)
+            {
+                try { if (_binding?.IsPresent() == true) return; }
+                catch (System.Net.NetworkInformation.NetworkInformationException) { return; }
+                ShowTailscaleStatus(false);
+                await StopAsync(reconnect: true);
+                ScheduleRetry();
+            }
+            else if (_wantTailscale)
+            {
+                if (Environment.TickCount64 >= _retryAt) await StartAsync();
+            }
+            else if (Visible && !_interfaces.DroppedDown) RefreshInterfaces();
         };
-        if (!_preview) networkTimer.Start();
+        if (!_preview)
+        {
+            networkTimer.Start();
+            if (File.Exists(LegacyStartup) && !File.Exists(StartupFile))
+                Guard(() =>
+                {
+                    var command = File.ReadAllText(LegacyStartup).TrimEnd();
+                    var target = Path.Combine(AppContext.BaseDirectory, "EasyClipboard.exe").Replace("%", "%%");
+                    if (command.Contains(target, StringComparison.OrdinalIgnoreCase) && command.EndsWith("--start-receiving", StringComparison.OrdinalIgnoreCase))
+                        SetStartWithWindows(true);
+                });
+        }
         FormClosing += async (_, args) =>
         {
             if (_closed) return;
@@ -741,6 +817,7 @@ internal sealed class MainWindow : Form
             _blink.Dispose();
             _tour?.Dispose();
             await StopAsync();
+            try { await _bank.Ready; } catch (Exception) { } // Finish any migration before another process opens history.
             _tray.Dispose();
             _identity.Dispose();
             _image.Image?.Dispose();
@@ -749,8 +826,25 @@ internal sealed class MainWindow : Form
         };
         RefreshInterfaces();
         ShowStoppedSetup();
-        RefreshHistory();
-        Shown += (_, _) => OpenWindow();
+        if (_bank.Ready.IsCompletedSuccessfully) RefreshHistory();
+        else
+        {
+            clear.Enabled = duplicates.Enabled = false;
+            _text.Text = "Loading saved clips...";
+            if (IsHandleCreated) BeginInvoke((Action)FinishHistory);
+            else HandleCreated += (_, _) => BeginInvoke((Action)FinishHistory);
+            async void FinishHistory()
+            {
+                try { await _bank.Ready; }
+                catch (Exception) { if (!_quitting) _status.Text = "Cannot open history. " + FolderFix; return; }
+                if (_quitting || IsDisposed) return;
+                clear.Enabled = duplicates.Enabled = true;
+                RefreshHistory();
+                UpdateReceiverControls();
+            }
+        }
+        if (!_startMinimizedToTaskbar) Shown += (_, _) => OpenWindow();
+        else Shown += (_, _) => _startMinimizedToTaskbar = false;
         // First-time tour: once per data folder (every launch for --demo-tour). Not in screenshot previews.
         var tourDone = Path.Combine(_bank.Root, "tour-done");
         _startTour = () =>
@@ -759,7 +853,7 @@ internal sealed class MainWindow : Form
             ShowPage(home);
             // Kept short on purpose: only what someone needs before their first transfer.
             _tour = new Tour(this, [
-                new("Start", "Press ▶. A green dot means ready.",
+                new("Start", "Choose Start receiving. Active means ready.",
                     () => [_start, _stop, titleStack]),
                 new("Network", "Pick this PC's Tailscale address.",
                     () => [network]),
@@ -775,10 +869,20 @@ internal sealed class MainWindow : Form
             };
             _tour.Start();
         };
-        if (!_preview || _demo)
-            Shown += (_, _) => { if (!rebuilt && (tour || !File.Exists(tourDone))) BeginInvoke(_startTour); };
-        if (startReceiving) Shown += async (_, _) => await StartAsync();
-        if (!_preview && !rebuilt) Shown += async (_, _) => await CheckForUpdateAsync(interactive: false);
+        void RunShowExtras()
+        {
+            if ((!_preview || _demo) && !rebuilt && (tour || !File.Exists(tourDone))) BeginInvoke(_startTour);
+            if (!_preview && !rebuilt) BeginInvoke(async () => await CheckForUpdateAsync(interactive: false));
+        }
+        Shown += (_, _) => { if (!_deferShowExtras) RunShowExtras(); };
+        if (_deferShowExtras)
+            Resize += (_, _) =>
+            {
+                if (!_deferShowExtras || WindowState == FormWindowState.Minimized) return;
+                _deferShowExtras = false;
+                RunShowExtras();
+            };
+        if (startReceiving && !_startHidden) Shown += async (_, _) => await StartAsync();
     }
 
     internal void FinishPreview() { _quitting = true; Close(); }
@@ -844,8 +948,11 @@ internal sealed class MainWindow : Form
     // SetIcon / SetPreviews / RefreshAppIcon, which dispose the bitmap they replace.
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
+        // Drop the old floor first: moving to a lower DPI, it would stop the window shrinking to the suggested size.
+        var floor = MinimumSize;
+        if (e.DeviceDpiNew != e.DeviceDpiOld) MinimumSize = Size.Empty;
         base.OnDpiChanged(e);
-        if (e.DeviceDpiNew == e.DeviceDpiOld) return;
+        if (e.DeviceDpiNew == e.DeviceDpiOld) { MinimumSize = floor; return; }
         SuspendLayout();
         try
         {
@@ -875,23 +982,61 @@ internal sealed class MainWindow : Form
 
     internal void RequestActivation() => Ui(OpenWindow);
 
+    internal static (bool HiddenToTray, bool MinimizedToTaskbar) ResolveStartupVisibility(
+        string root, bool preview, bool demo, bool rebuilt)
+    {
+        if (preview || demo || rebuilt || !File.Exists(Path.Combine(root, "tour-done"))) return (false, false);
+        var startMinimized = !File.Exists(Path.Combine(root, StartMinimizedOffFile));
+        if (!startMinimized) return (false, false);
+        var closeToTray = !File.Exists(Path.Combine(root, "close-to-tray-off"));
+        return closeToTray ? (true, false) : (false, true);
+    }
+
+    protected override bool ShowWithoutActivation => _startMinimizedToTaskbar || base.ShowWithoutActivation;
+
+    protected override void SetVisibleCore(bool value)
+    {
+        if (_startHidden && value)
+        {
+            _startHidden = false;
+            base.SetVisibleCore(false);
+            if (_startReceivingOnHiddenLaunch)
+            {
+                _startReceivingOnHiddenLaunch = false;
+                if (!IsHandleCreated) CreateHandle();
+                BeginInvoke(async () => await StartAsync());
+            }
+            var noticeFile = Path.Combine(_bank.Root, "start-minimized-notice-shown");
+            if (!File.Exists(noticeFile))
+            {
+                _tray.ShowBalloonTip(6000, "EasyClipboard is running in the tray",
+                    "Double-click the tray icon to open it, or turn off Start minimized in Settings.", ToolTipIcon.Info);
+                try { LocalFiles.Write(noticeFile, []); } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+            }
+            return;
+        }
+        base.SetVisibleCore(value);
+    }
+
     private void OpenWindow()
     {
         if (_quitting) return;
+        _startHidden = false;
+        _startMinimizedToTaskbar = false;
         Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         // Windows may refuse focus to a background launch; a TopMost blip still raises the window.
         TopMost = true;
         TopMost = false;
         Activate();
-        if (_server is null && !_starting) RefreshInterfaces();
+
     }
 
     private void ShowSettings()
     {
         using var dialog = new Form
         {
-            Text = "Settings", ClientSize = Px(600, 760), StartPosition = FormStartPosition.CenterParent, AutoScaleMode = AutoScaleMode.Dpi,
+            Text = "Settings", ClientSize = Px(600, 825), StartPosition = FormStartPosition.CenterParent, AutoScaleMode = AutoScaleMode.Dpi,
             FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, BackColor = Canvas, Font = Font
         };
         CloseOnEscape(dialog);
@@ -910,6 +1055,7 @@ internal sealed class MainWindow : Form
         var limitsText = Line(LimitsSummary());
         string LimitsSummary() => $"Up to {_bank.Preferences.MaxItems} items, {_bank.Preferences.RetentionDays} days, {_bank.Preferences.MaxMegabytes} MB. The oldest are deleted first.";
         var storage = SettingsButton("Edit limits");
+        storage.Enabled = _bank.Ready.IsCompletedSuccessfully;
         storage.Click += (_, _) => { ConfigureStorage(dialog); limitsText.Text = LimitsSummary(); };
 
         var tray = new PillSwitch { Checked = _closeToTray, AccessibleName = "Close to tray", Enabled = !_demo };
@@ -919,6 +1065,13 @@ internal sealed class MainWindow : Form
             if (!SaveFlag("close-to-tray-off", on: !tray.Checked)) { tray.Checked = _closeToTray; return; }
             _closeToTray = tray.Checked;
             if (_server is null && !_starting) ShowStoppedSetup(); // its last line mentions the tray
+        };
+        var startMinimized = new PillSwitch { Checked = _startMinimized, AccessibleName = "Start minimized", Enabled = !_preview && !_demo };
+        startMinimized.CheckedChanged += (_, _) =>
+        {
+            if (startMinimized.Checked == _startMinimized) return;
+            if (!SaveFlag(StartMinimizedOffFile, on: !startMinimized.Checked)) { startMinimized.Checked = _startMinimized; return; }
+            _startMinimized = startMinimized.Checked;
         };
         var startup = new PillSwitch { Checked = !_preview && StartsWithWindows, AccessibleName = "Start with Windows", Enabled = !_preview && !_demo };
         startup.CheckedChanged += (_, _) =>
@@ -982,10 +1135,20 @@ internal sealed class MainWindow : Form
         AddSettingRow("Storage limit", (limitsText, storage));
         AddSettingRow("Windows",
             (Toggle("Close to tray", "Closing the window keeps it running in the tray."), tray),
+            (Toggle("Start minimized", "Starts in the tray instead of opening the window (or minimized if Close to tray is off)."), startMinimized),
             (Toggle("Start with Windows", "Opens and starts receiving when you sign in."), startup));
         AddSettingRow("Updates", (updateResult, updates));
         AddSettingRow("Developer mode", (Line("Advanced connection options. Stop receiving first."), developer));
         AddSettingRow("About", (Line("Made by MinhHoag"), links), (Line("New here? See the main parts of EasyClipboard."), tour));
+        var desiredHeight = dialog.ClientSize.Height;
+        var maxHeight = Screen.FromControl(this).WorkingArea.Height - LogicalToDeviceUnits(64);
+        if (maxHeight > 0 && desiredHeight > maxHeight)
+        {
+            dialog.ClientSize = new Size(dialog.ClientSize.Width + SystemInformation.VerticalScrollBarWidth, maxHeight);
+            dialog.AutoScroll = true;
+            options.Dock = DockStyle.Top;
+            options.Height = desiredHeight;
+        }
         dialog.Controls.Add(options);
         dialog.ShowDialog(this);
 
@@ -1109,7 +1272,7 @@ internal sealed class MainWindow : Form
     }
 
     private static Color StartColor => Program.LightTheme ? Color.FromArgb(38, 140, 64) : Color.FromArgb(92, 196, 108);
-    private static Color PauseColor => Program.LightTheme ? Color.FromArgb(196, 140, 18) : Color.FromArgb(232, 186, 64);
+    private static Color PauseColor => Program.LightTheme ? Color.FromArgb(151, 101, 8) : Color.FromArgb(232, 186, 64);
     private static Color StopColor => Program.LightTheme ? Color.FromArgb(196, 58, 52) : Color.FromArgb(230, 92, 86);
 
     private static Button IconButton(string name, Bitmap? image = null)
@@ -1246,12 +1409,43 @@ internal sealed class MainWindow : Form
 
     // Preview tile for one edge style on the Customize page.
     // Theme choice drawn as a small EasyClipboard window in that theme; System is half dark, half light.
-    private sealed class ThemeTile : Control
+    private abstract class ChoiceTile : Control
+    {
+        protected bool _selected;
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public bool Selected
+        {
+            get => _selected;
+            set
+            {
+                if (_selected == value) return;
+                _selected = value;
+                Invalidate();
+                if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+            }
+        }
+        protected override AccessibleObject CreateAccessibilityInstance() => new ChoiceAccessibility(this);
+        private sealed class ChoiceAccessibility(ChoiceTile owner) : ControlAccessibleObject(owner)
+        {
+            public override AccessibleStates State => base.State | (owner.Selected ? AccessibleStates.Checked : AccessibleStates.None);
+            public override string DefaultAction => "Select";
+            public override void DoDefaultAction() => owner.OnClick(EventArgs.Empty);
+        }
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (Parent is null || keyData is not (Keys.Left or Keys.Right or Keys.Up or Keys.Down)) return base.ProcessCmdKey(ref msg, keyData);
+            var group = Parent.Controls.OfType<ChoiceTile>().Where(x => x.GetType() == GetType() && x.CanSelect).ToList();
+            if (group.Count == 0) return false;
+            var next = group[(group.IndexOf(this) + group.Count + (keyData is Keys.Left or Keys.Up ? -1 : 1)) % group.Count];
+            next.Focus();
+            next.OnClick(EventArgs.Empty);
+            return true;
+        }
+    }
+
+    private sealed class ThemeTile : ChoiceTile
     {
         private readonly string _theme;
-        private bool _selected;
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        public bool Selected { get => _selected; set { _selected = value; AccessibleDescription = value ? "Current theme" : null; Invalidate(); } }
 
         public ThemeTile(string theme)
         {
@@ -1335,14 +1529,11 @@ internal sealed class MainWindow : Form
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
     }
 
-    private sealed class AppIconTile : Control
+    private sealed class AppIconTile : ChoiceTile
     {
         private readonly string _mode;
         private Bitmap _dark;
         private Bitmap _light;
-        private bool _selected;
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        public bool Selected { get => _selected; set { _selected = value; AccessibleDescription = value ? "Current app icon" : null; Invalidate(); } }
 
         public void SetPreviews(Bitmap dark, Bitmap light)
         {
@@ -1415,14 +1606,11 @@ internal sealed class MainWindow : Form
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
     }
 
-    private sealed class TrayIconTile : Control
+    private sealed class TrayIconTile : ChoiceTile
     {
         private readonly string _style;
         private Bitmap[] _previews;
-        private bool _selected;
         public string Style => _style;
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        public bool Selected { get => _selected; set { _selected = value; AccessibleDescription = value ? "Current tray icon" : null; Invalidate(); } }
 
         public TrayIconTile(string style, Bitmap[] previews)
         {
@@ -1501,12 +1689,9 @@ internal sealed class MainWindow : Form
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
     }
 
-    private sealed class EdgeTile : Control
+    private sealed class EdgeTile : ChoiceTile
     {
         private readonly string _style;
-        private bool _selected;
-        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-        public bool Selected { get => _selected; set { _selected = value; Invalidate(); } }
 
         public EdgeTile(string style)
         {
@@ -1555,22 +1740,38 @@ internal sealed class MainWindow : Form
     // One-line fix for a history folder Windows won't let us write to; the README will carry the full steps.
     private string FolderFix => $"Fix: %LOCALAPPDATA%\\{Path.GetFileName(_bank.Root)} → Properties → Security → Full control for your account";
 
-    private static string StartupFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "EasyClipboard.cmd");
-    private static bool StartsWithWindows => File.Exists(StartupFile);
+    private static string StartupFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), "EasyClipboard.lnk");
+    private static string LegacyStartup => Path.ChangeExtension(StartupFile, ".cmd");
+    private static bool StartsWithWindows => File.Exists(StartupFile) || File.Exists(LegacyStartup);
 
     private static void SetStartWithWindows(bool on)
     {
-        if (!on) { File.Delete(StartupFile); return; }
-        var executable = Path.Combine(AppContext.BaseDirectory, "EasyClipboard.exe").Replace("%", "%%");
-        var runtime = Environment.GetEnvironmentVariable("DOTNET_ROOT");
-        var runtimeLine = string.IsNullOrEmpty(runtime) ? "" : $"set \"DOTNET_ROOT={runtime.Replace("%", "%%")}\"\r\n";
-        LocalFiles.Write(StartupFile, System.Text.Encoding.Default.GetBytes(
-            $"@echo off\r\nsetlocal\r\n{runtimeLine}start \"\" \"{executable}\" --start-receiving\r\n"));
+        if (on)
+        {
+            try
+            {
+                dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!)!;
+                dynamic link = shell.CreateShortcut(StartupFile);
+                link.TargetPath = Path.Combine(AppContext.BaseDirectory, "EasyClipboard.exe");
+                link.WorkingDirectory = AppContext.BaseDirectory;
+                link.Arguments = "--start-receiving";
+                link.Save();
+                if (!File.Exists(StartupFile)) throw new IOException("Windows could not save the shortcut.");
+            }
+            catch (System.Runtime.InteropServices.COMException error) { throw new IOException("Cannot create the startup shortcut.", error); }
+        }
+        else File.Delete(StartupFile);
+        File.Delete(LegacyStartup);
     }
 
     // Esc closes a popup without saving anything it hasn't saved already.
     private static void CloseOnEscape(Form dialog)
     {
+        dialog.HandleCreated += (_, _) =>
+        {
+            var dark = !Program.LightTheme && !SystemInformation.HighContrast ? 1 : 0;
+            DwmSetWindowAttribute(dialog.Handle, 20, ref dark, sizeof(int));
+        };
         dialog.KeyPreview = true;
         dialog.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { e.Handled = true; dialog.Close(); } };
     }
@@ -1590,11 +1791,6 @@ internal sealed class MainWindow : Form
             Font = Font, BackColor = Canvas, ForeColor = TextColor
         };
         dialog.AutoScaleMode = AutoScaleMode.Dpi;
-        dialog.HandleCreated += (_, _) =>
-        {
-            var titleBar = Program.LightTheme ? 0 : 1; // DWMWA_USE_IMMERSIVE_DARK_MODE
-            DwmSetWindowAttribute(dialog.Handle, 20, ref titleBar, sizeof(int));
-        };
         CloseOnEscape(dialog);
         using var bold = new Font(Font.FontFamily, Font.Size * 1.15f, FontStyle.Bold);
         var panel = new TableLayoutPanel { AutoSize = true, Padding = Pad(20, 18, 20, 14), ColumnCount = 1, BackColor = Canvas };
@@ -1607,7 +1803,7 @@ internal sealed class MainWindow : Form
         var check = new ReadableCheckBox { Text = "Don't ask again", AutoSize = true, ForeColor = TextColor, Margin = Pad(0, 0, 0, 10) };
         if (offerDontAsk) panel.Controls.Add(check);
         var yes = SettingsButton(action);
-        if (destructive) Paint(yes, Danger, Color.White); else Paint(yes, Accent, Color.White);
+        if (destructive) PaintButton(yes, Danger, Color.White); else PaintButton(yes, Accent, Color.White);
         yes.DialogResult = DialogResult.OK;
         var cancel = SettingsButton("Cancel");
         cancel.DialogResult = DialogResult.Cancel;
@@ -1643,11 +1839,6 @@ internal sealed class MainWindow : Form
             Font = Font, BackColor = Canvas, ForeColor = TextColor
         };
         dialog.AutoScaleMode = AutoScaleMode.Dpi;
-        dialog.HandleCreated += (_, _) =>
-        {
-            var titleBar = Program.LightTheme ? 0 : 1; // DWMWA_USE_IMMERSIVE_DARK_MODE
-            DwmSetWindowAttribute(dialog.Handle, 20, ref titleBar, sizeof(int));
-        };
         CloseOnEscape(dialog);
         var panel = new TableLayoutPanel { AutoSize = true, Padding = Pad(20, 18, 20, 14), ColumnCount = 1, BackColor = Canvas };
         panel.Controls.Add(new Label
@@ -1771,7 +1962,7 @@ internal sealed class MainWindow : Form
             var source = File.Exists(sourceFile) ? File.ReadAllText(sourceFile).Trim() : null;
             if (!Uri.TryCreate(source, UriKind.Absolute, out var feed) || feed.Scheme != Uri.UriSchemeHttps)
             {
-                Say("This build can't check for updates. Please reclone the repo.");
+                Say("This build can't check for updates. Download the latest release to update.");
                 return;
             }
             // A github.com repo address reads its public Releases; anything else is a plain HTTPS folder.
@@ -1958,11 +2149,14 @@ internal sealed class MainWindow : Form
             UpdateReceiverControls();
             return;
         }
+        try { await _bank.Ready; }
+        catch (Exception) { if (!_quitting) _status.Text = "Cannot open history. " + FolderFix; return; }
         if (_starting || _stopRequests > 0 || _quitting || _server is not null) return;
         if (TailscaleMode)
         {
             RefreshInterfaces();
-            if (_interfaces.SelectedItem is null) return;
+            _wantTailscale = true;
+            if (_interfaces.SelectedItem is null) { ScheduleRetry(); return; }
         }
         _starting = true;
         _allowFetch.Checked = false;
@@ -1973,7 +2167,7 @@ internal sealed class MainWindow : Form
             if (HomeMode)
             {
                 _binding = _interfaces.SelectedItem as HotspotBinding
-                    ?? throw new InvalidOperationException(TailscaleMode ? "Connect Tailscale on this laptop, then click Refresh networks. No active Tailscale IPv4 address was found."
+                    ?? throw new InvalidOperationException(TailscaleMode ? "Connect Tailscale on this PC, then click Refresh networks. No active Tailscale IPv4 address was found."
                         : "Choose an active home Wi-Fi or Ethernet address. Click Refresh networks if needed.");
                 if (!_binding.IsPresent()) throw new InvalidOperationException("That address is no longer active. Refresh networks and select the current address.");
             }
@@ -2008,10 +2202,11 @@ internal sealed class MainWindow : Form
                     : $"Last: {what} was cut off, {activity.At:t}";
             });
             await server.StartAsync();
+            _retryAttempt = 0;
             _allowFetch.Checked = _fetchAllowed && _stopRequests == 0 && !_quitting;
             _connection.Text = "Waiting for your iPhone. Run ECSend to try it.";
             var connection = TailscaleMode ? "Works on any Wi-Fi or cellular while both devices are on Tailscale."
-                : HomeMode ? "Keep the iPhone on the same house Wi-Fi / LAN as this laptop." : $"Join private Wi-Fi: {_identity.Ssid}";
+                : HomeMode ? "Keep the iPhone on the same house Wi-Fi / LAN as this PC." : $"Join private Wi-Fi: {_identity.Ssid}";
             var trust = TailscaleMode ? null
                 : HomeHttp ? "No iPhone profile is needed. HTTP content and the pairing key are unencrypted."
                 : $"Certificate install: http://{_binding.Address}:{ReceiverServer.SetupPort}/install.mobileconfig";
@@ -2024,13 +2219,20 @@ internal sealed class MainWindow : Form
         catch (Exception error)
         {
             await StopCoreAsync();
-            _status.Text = $"Couldn't start: {error.Message} (0x{error.HResult:X8}).";
+            if (_wantTailscale)
+            {
+                ScheduleRetry();
+                if (error is IOException) _status.Text = "Could not open the receiver port. Close any other receiver. Retrying automatically.";
+            }
+            else _status.Text = error is InvalidOperationException ? error.Message :
+                "Could not start receiving. Check the selected network and close any other receiver, then try again.";
         }
         finally { _starting = false; _receiverGate.Release(); UpdateReceiverControls(); }
     }
 
-    private async Task StopAsync()
+    private async Task StopAsync(bool reconnect = false)
     {
+        if (!reconnect) { _wantTailscale = false; _retryAttempt = 0; _retryAt = 0; }
         if (_demo)
         {
             _demoReceiving = false;
@@ -2052,16 +2254,16 @@ internal sealed class MainWindow : Form
         var busy = _starting || _stopRequests > 0 || _quitting;
         var running = _server is not null || _demoReceiving;
         var paused = running && _pause.Checked;
-        _start.Enabled = !busy && (running || _demo || !TailscaleMode || _interfaces.Items.Count > 0);
-        _stop.Enabled = !busy && running;
+        _start.Enabled = _bank.Ready.IsCompletedSuccessfully && !busy && (running || _demo || !TailscaleMode || _interfaces.Items.Count > 0);
+        _stop.Enabled = !busy && (running || _wantTailscale);
         SetIcon(_start, CreateReceiverIcon(running && !paused ? 'z' : 'p', !_start.Enabled ? DisabledText : running && !paused ? PauseColor : StartColor));
         SetIcon(_stop, CreateReceiverIcon('s', _stop.Enabled ? StopColor : DisabledText));
         _start.AccessibleName = !running ? HomeMode ? "Start receiving" : "Start hotspot" : paused ? "Resume receiving" : "Pause receiving";
         _tips.SetToolTip(_start, _start.AccessibleName);
-        _state.Text = _starting ? "Starting" : _stopRequests > 0 ? "Stopping" : paused ? "Paused" : running ? "Active" : "Stopped";
-        _blink.Enabled = running && !paused && !busy;
+        _state.Text = _starting ? "Starting" : _stopRequests > 0 ? "Stopping" : paused ? "Paused" : running ? "Active" : _wantTailscale ? "Reconnecting" : "Stopped";
+        _blink.Enabled = running && !paused && !busy && Visible && WindowState != FormWindowState.Minimized && SystemInformation.UIEffectsEnabled;
         _dot.ForeColor = paused ? PauseColor : running ? StartColor : DisabledText;
-        _mode.Enabled = _developerUnlocked && !busy && !running;
+        _mode.Enabled = _bank.Ready.IsCompletedSuccessfully && _developerUnlocked && !busy && !running && !_wantTailscale;
         _interfaces.Enabled = _refresh.Enabled = !busy && !running && HomeMode;
         _allowFetch.Enabled = !busy && running;
         _pause.Enabled = _trayPause.Enabled = !busy && running;
@@ -2163,7 +2365,7 @@ internal sealed class MainWindow : Form
             Icon = brandBig;
         }
         var label = state switch { "active" => "Active", "paused" => "Paused", _ => "Stopped" };
-        _tray.Text = $"EasyClipboard: {label}";
+        _tray.Text = _wantTailscale && _server is null ? "EasyClipboard: Reconnecting" : $"EasyClipboard: {label}";
     }
 
     private async Task StopCoreAsync()
@@ -2177,13 +2379,13 @@ internal sealed class MainWindow : Form
         finally
         {
             _server = null;
-            _pause.Checked = false;
+            if (!_wantTailscale) _pause.Checked = false;
             _binding = null;
             try { await _hotspot.StopAsync(); }
             catch (Exception) { _status.Text = "Hotspot didn't stop cleanly. Check Windows networking."; }
             _connection.Text = "";
-            _status.Text = "Stopped. Your pairing is saved.";
             ShowStoppedSetup();
+            _status.Text = "Stopped. Your pairing is saved.";
         }
     }
 
@@ -2197,10 +2399,10 @@ internal sealed class MainWindow : Form
         var notes = new Label { AutoSize = true, MaximumSize = new Size(width - LogicalToDeviceUnits(240), 0), Margin = Padding.Empty, Anchor = AnchorStyles.Left };
         void Update()
         {
-            var network = HomeMode ? "Connect your iPhone to the same house Wi-Fi / LAN as the laptop."
+            var network = HomeMode ? "Connect your iPhone to the same house Wi-Fi / LAN as the PC."
                 : $"Join Wi-Fi: {_identity.Ssid}\r\nWi-Fi password: {_identity.WifiPassword}";
             var trust = HomeHttp ? "Home HTTP mode needs no iPhone profile. Content and this key travel unencrypted on your network."
-                : $"Root certificate SHA-256 (compare before trusting):\r\n{_identity.Fingerprint}\r\nRoot name: {_identity.Authority.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false)}\r\nInstalling this root grants trust beyond EasyClipboard. See docs/shortcut.md for verification and removal.";
+                : $"Root certificate SHA-256 (compare before trusting):\r\n{_identity.Fingerprint}\r\nRoot name: {_identity.Authority.GetNameInfo(System.Security.Cryptography.X509Certificates.X509NameType.SimpleName, false)}\r\nInstalling this root grants trust beyond EasyClipboard. See the Shortcut setup guide for verification and removal.";
             // Tailscale needs only the setup code; the Developer mode networks also need connection and certificate details.
             notes.Text = TailscaleMode
                 ? "Scan this with \"First time Setup\" on your iPhone.\r\n\r\nAuth Key works like a password for your clipboard. Keep it private. If it leaks, replace it and run \"First time Setup\" again. Your old Shortcuts stop working until you do.\r\n\r\nTailscale encrypts the connection between your devices, so no certificate profile is needed."
@@ -2236,7 +2438,7 @@ internal sealed class MainWindow : Form
         var revoke = Button("Replace pairing key");
         revoke.AutoSize = true;
         revoke.Margin = Pad(0, 10, 0, 0);
-        Paint(revoke, Danger, Color.White); // red: it replaces the key, so every Shortcut needs "First time Setup" again
+        PaintButton(revoke, Danger, Color.White); // red: it replaces the key, so every Shortcut needs "First time Setup" again
         valueStack.Controls.AddRange([values, revoke]);
         var keyRow = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Margin = Padding.Empty, Dock = DockStyle.Fill };
         keyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -2327,6 +2529,7 @@ internal sealed class MainWindow : Form
 
     private void RefreshHistory()
     {
+        if (!_bank.Ready.IsCompletedSuccessfully) return;
         var entries = _bank.ListEntries();
         _calendar.SetEntries([.. entries]);
         if (_imagesOnly.Checked) entries.RemoveAll(entry => !entry.IsImage);
@@ -2354,7 +2557,9 @@ internal sealed class MainWindow : Form
         _image.Image = null;
         _image.Visible = false;
         _text.Visible = true;
-        _text.Text = _closeToTray ? "Select a saved entry. Closing the window keeps the app in the tray." : "Select a saved entry.";
+        _text.Text = !_bank.Ready.IsCompletedSuccessfully ? "Loading saved clips..." :
+            _items.EntryCount == 0 ? "No clips here yet. Try another filter or send a clip from your iPhone." :
+            _closeToTray ? "Select a saved entry. Closing the window keeps the app in the tray." : "Select a saved entry.";
         _previewInfo.Visible = entry is not null;
         if (entry is null) return;
         var saved = entry.ReceivedAt.ToLocalTime();
@@ -2404,6 +2609,9 @@ internal sealed class MainWindow : Form
         foreach (var (name, input) in new[] { ("Keep items for (days)", days), ("Keep at most (items)", count), ("Disk space limit (MB)", mb) })
         {
             panel.Controls.Add(new Label { Text = name, AutoSize = true, Anchor = AnchorStyles.Left, Margin = Pad(0, 4, 16, 4) });
+            input.AccessibleName = name;
+            input.BackColor = Surface;
+            input.ForeColor = TextColor;
             panel.Controls.Add(input);
         }
         var save = SettingsButton("Save");
@@ -2449,8 +2657,12 @@ internal sealed class MainWindow : Form
             UpdateReceiverControls();
             return;
         }
-        IReadOnlyList<HotspotBinding> bindings = _preview ? [] :
-            TailscaleMode ? HotspotBinding.FindTailscaleInterfaces() : HotspotBinding.FindHomeInterfaces();
+        IReadOnlyList<HotspotBinding> bindings;
+        try
+        {
+            bindings = _preview ? [] : TailscaleMode ? HotspotBinding.FindTailscaleInterfaces() : HotspotBinding.FindHomeInterfaces();
+        }
+        catch (System.Net.NetworkInformation.NetworkInformationException) { bindings = []; }
         if (!bindings.SequenceEqual(_interfaces.Items.Cast<HotspotBinding>()))
         {
             var selected = (_interfaces.SelectedItem as HotspotBinding)?.Address;
@@ -2495,10 +2707,10 @@ internal sealed class MainWindow : Form
             return;
         }
         _setup.Text = TailscaleMode
-        ? "1. Connect Tailscale on this PC and your iPhone, signed in to the same account.\r\n2. Pick this PC's Tailscale address above, then press ▶.\r\n3. First time? Open Set up iPhone, run \"First time Setup\" on your iPhone and scan the code.\r\n\r\nTailscale encrypts everything between your devices."
+        ? "1. Connect Tailscale on this PC and your iPhone, signed in to the same account.\r\n2. Pick this PC's Tailscale address above, then choose Start receiving.\r\n3. First time? Open Set up iPhone, run \"First time Setup\" on your iPhone and scan the code.\r\n\r\nTailscale encrypts everything between your devices."
         : HomeMode
-        ? $"1. Keep the iPhone and laptop on the same house Wi-Fi / LAN.\r\n2. Select the laptop's active address above, then Start receiving.\r\n3. Open Set up iPhone for the key, and follow docs/shortcut.md.\r\n\r\n{(HomeHttp ? "HTTP mode needs no iPhone profile. Content and pairing key are unencrypted." : "HTTPS mode requires the verified local certificate profile.")}"
-        : "1. Start the private hotspot.\r\n2. Open Set up iPhone for Wi-Fi credentials and certificate trust.\r\n3. Follow docs/shortcut.md.";
+        ? $"1. Keep the iPhone and PC on the same house Wi-Fi / LAN.\r\n2. Select the PC's active address above, then Start receiving.\r\n3. Open Set up iPhone for the key, and follow the Shortcut setup guide.\r\n\r\n{(HomeHttp ? "HTTP mode needs no iPhone profile. Content and pairing key are unencrypted." : "HTTPS mode requires the verified local certificate profile.")}"
+        : "1. Start the private hotspot.\r\n2. Open Set up iPhone for Wi-Fi credentials and certificate trust.\r\n3. Follow the Shortcut setup guide.";
         if (_closeToTray) _setup.Text += "\r\nClosing this window keeps receiving in the tray. Use Quit there to stop.";
         _status.Text = ""; // the header already says Stopped and the steps above say what to do
     }
@@ -2595,9 +2807,9 @@ internal sealed class MainWindow : Form
         }
     }
 
-    private static Button Button(string text, bool receiverAction = false, bool iconOnly = false)
+    private static Button Button(string text, bool receiverAction = false, bool iconOnly = false, bool floating = false)
     {
-        var button = new ReadableButton { Text = text, AutoSize = true, Margin = UiScale.Pad(0, 3, 9, 8), IconOnly = iconOnly, ReceiverAction = receiverAction };
+        var button = new ReadableButton { Text = text, AutoSize = true, Margin = UiScale.Pad(0, 3, 9, 8), Floating = floating, IconOnly = iconOnly, ReceiverAction = receiverAction };
         StyleButton(button);
         return button;
     }
@@ -2609,6 +2821,13 @@ internal sealed class MainWindow : Form
         if (SystemInformation.HighContrast) return;
         button.FlatStyle = FlatStyle.Flat;
         button.FlatAppearance.BorderSize = 0;
+        if (button.Floating)
+        {
+            button.UseVisualStyleBackColor = false;
+            button.MinimumSize = button.LogicalToDeviceUnits(new Size(100, 34));
+            if (!button.Rounded) { RoundButtonCorners(button); button.Rounded = true; }
+            return;
+        }
         if (Program.LightTheme)
         {
             if (!button.IconOnly) button.MinimumSize = button.LogicalToDeviceUnits(new Size(100, 34));
@@ -2638,7 +2857,7 @@ internal sealed class MainWindow : Form
     private static Color Danger => Color.FromArgb(196, 43, 28);
     private static Color Inverted => Program.LightTheme ? Color.FromArgb(28, 28, 30) : Color.FromArgb(242, 242, 242);
 
-    private static void Paint(Button button, Color fill, Color text)
+    private static void PaintButton(Button button, Color fill, Color text)
     {
         if (SystemInformation.HighContrast) return; // keep the system colours
         button.BackColor = button.FlatAppearance.BorderColor = fill;
@@ -2672,21 +2891,49 @@ internal sealed class MainWindow : Form
     // Clip a dark-theme button to rounded corners; light buttons draw their own shape.
     private static void RoundRegion(Control button)
     {
-        if (button.Width < 10 || button.Height < 10 || Program.LightTheme) return;
+        if (button.Width < 10 || button.Height < 10 || (Program.LightTheme && button is not ReadableButton { Floating: true })) return;
         using var outline = new System.Drawing.Drawing2D.GraphicsPath();
         outline.AddRoundedRectangle(button.ClientRectangle, button.LogicalToDeviceUnits(new Size(10, 10)));
         button.Region?.Dispose();
         button.Region = new Region(outline);
     }
 
-    private static Color DisabledText => Program.LightTheme ? Color.FromArgb(102, 102, 102) : Color.FromArgb(155, 155, 155);
+    private static Color DisabledText => Program.LightTheme ? Color.FromArgb(96, 96, 96) : Color.FromArgb(155, 155, 155);
     private static Color DisabledBorder => Program.LightTheme ? Color.FromArgb(162, 162, 162) : Color.FromArgb(87, 87, 87);
+
+    // The native text box bypasses the normal WinForms Paint event.
+    private sealed class PreviewTextBox : TextBox
+    {
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool GetUpdateRect(IntPtr window, out System.Drawing.Rectangle rect, bool erase);
+
+        protected override void WndProc(ref Message m)
+        {
+            const int paint = 0x000F, printClient = 0x0318;
+            if (m.Msg == paint && GetUpdateRect(Handle, out var dirty, false))
+            {
+                base.WndProc(ref m);
+                using var g = CreateGraphics();
+                var clip = Rectangle.FromLTRB(dirty.X, dirty.Y, dirty.Width, dirty.Height);
+                g.SetClip(clip);
+                OnPaint(new PaintEventArgs(g, clip));
+                return;
+            }
+            base.WndProc(ref m);
+            if (m.Msg == printClient && m.WParam != IntPtr.Zero)
+            {
+                using var g = Graphics.FromHdc(m.WParam);
+                OnPaint(new PaintEventArgs(g, ClientRectangle));
+            }
+        }
+    }
 
     private sealed class ReadableButton : Button
     {
         // Icon-only buttons (the settings gear) show no box until hovered.
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal bool IconOnly { get; init; }
+        internal bool Floating;
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         internal bool ReceiverAction { get; init; }
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -2700,6 +2947,18 @@ internal sealed class MainWindow : Form
                 return;
             }
 
+            if (Floating)
+            {
+                var hover = ClientRectangle.Contains(PointToClient(Cursor.Position));
+                var fill = !Enabled ? SelectionColor : !hover ? BackColor :
+                    Capture && MouseButtons == MouseButtons.Left ? FlatAppearance.MouseDownBackColor : FlatAppearance.MouseOverBackColor;
+                e.Graphics.Clear(fill);
+                TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Enabled ? ForeColor : DisabledText,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                if (Focused && ShowFocusCues)
+                    ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -4, -4), ForeColor, fill);
+                return;
+            }
             if (Program.LightTheme || IconOnly)
             {
                 PaintLightButton(e.Graphics);

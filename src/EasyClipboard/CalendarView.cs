@@ -16,6 +16,7 @@ internal sealed class CalendarView : Control
     private List<(HistoryEntry Entry, Rectangle Tab, Rectangle Body, int Overflow)> _cards = [];
     private readonly Dictionary<Guid, int> _textOffsets = []; // scroll position inside long text cards
     private readonly System.Windows.Forms.Timer _animation = new() { Interval = 15 };
+    private Guid? _focusedClip;
     private double _target;
     private long _lastFrame;
     // Seven-day mode: relative day column widths, equal by default. Dragging a divider moves weight between its two
@@ -57,7 +58,7 @@ internal sealed class CalendarView : Control
         var keep = entries.Select(entry => entry.Id).ToHashSet();
         foreach (var id in _previews.Keys.Where(id => !keep.Contains(id)).ToList()) Forget(id);
         Invalidate();
-        Preload();
+        if (Visible) Preload();
     }
 
     // Load this week's previews in the background, so opening Calendar shows them at once.
@@ -270,6 +271,8 @@ internal sealed class CalendarView : Control
             graphics.SetClip(shape);
             DrawPreview(graphics, entry, bodyOnScreen, shape);
             graphics.ResetClip();
+            if (Focused && entry.Id == _focusedClip)
+                ControlPaint.DrawFocusRectangle(graphics, Rectangle.Inflate(bodyOnScreen, -3, -3), Ink, Card);
             graphics.DrawPath(outline, shape); // thin edge separates light photos from the page
         }
 
@@ -433,6 +436,8 @@ internal sealed class CalendarView : Control
     {
         base.OnMouseDown(e);
         Focus();
+        _focusedClip = CardAt(e.Location)?.Id;
+        Invalidate();
         if (e.Button != MouseButtons.Left) return;
         if (DividerAt(e.Location) is var divider and > 0)
         {
@@ -507,12 +512,39 @@ internal sealed class CalendarView : Control
         _scroll.Value = Math.Clamp(_scroll.Value + (int)(move > 0 ? Math.Ceiling(move) : Math.Floor(move)), 0, MaxScroll);
     }
 
-    protected override bool IsInputKey(Keys keyData) => (keyData & Keys.KeyCode) is Keys.Left or Keys.Right || base.IsInputKey(keyData);
+    protected override bool IsInputKey(Keys keyData) => (keyData & Keys.KeyCode) is
+        Keys.Left or Keys.Right or Keys.Up or Keys.Down or Keys.Enter or Keys.PageDown or Keys.PageUp || base.IsInputKey(keyData);
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (e.KeyCode is Keys.PageDown or Keys.PageUp)
+        {
+            _animation.Stop();
+            _scroll.Value = Math.Clamp(_scroll.Value + (e.KeyCode == Keys.PageDown ? 1 : -1) * _scroll.LargeChange, 0, MaxScroll);
+            e.Handled = true;
+            return;
+        }
+        if (e.KeyCode is Keys.Up or Keys.Down or Keys.Enter)
+        {
+            if (_cards.Count == 0) return;
+            var index = _cards.FindIndex(x => x.Entry.Id == _focusedClip);
+            if (index < 0) index = Math.Max(0, _cards.FindIndex(x => x.Entry.ReceivedAt.LocalDateTime.Date == _selected));
+            else if (e.KeyCode != Keys.Enter) index = Math.Clamp(index + (e.KeyCode == Keys.Up ? -1 : 1), 0, _cards.Count - 1);
+            var card = _cards[index];
+            _focusedClip = card.Entry.Id;
+            _animation.Stop();
+            _scroll.Value = Math.Clamp(card.Tab.Top, 0, MaxScroll);
+            AccessibleDescription = card.Entry.ToString();
+            AccessibilityNotifyClients(AccessibleEvents.DescriptionChange, -1);
+            Invalidate();
+            e.Handled = true;
+            if (e.KeyCode == Keys.Enter) Activated?.Invoke(card.Entry);
+            return;
+        }
         if (e.KeyCode is not (Keys.Left or Keys.Right)) return;
+        _focusedClip = null;
+        e.Handled = true;
         var next = _selected.AddDays(e.KeyCode == Keys.Left ? -1 : 1);
         if (next < _weekStart || next >= _weekStart.AddDays(7)) ShowWeek(next, selectDay: true);
         else { _selected = next; Invalidate(); }

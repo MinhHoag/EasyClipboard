@@ -135,10 +135,18 @@ public sealed class WindowsClipboard(Control dispatcher) : IClipboardSink, IClip
             if (current is not null)
                 foreach (var format in current.GetFormats(false))
                 {
-                    var value = current.GetData(format, false);
-                    if (value is Image image) { value = new Bitmap(image); resources.Add((IDisposable)value); }
-                    if (value is MemoryStream memory) { value = new MemoryStream(memory.ToArray()); resources.Add((IDisposable)value); }
-                    if (value is not null) previous.SetData(format, false, value);
+                    try
+                    {
+                        var value = current.GetData(format, false);
+                        if (value is Image image) { value = new Bitmap(image); resources.Add((IDisposable)value); }
+                        if (value is MemoryStream memory) { value = new MemoryStream(memory.ToArray()); resources.Add((IDisposable)value); }
+                        if (value is not null) previous.SetData(format, false, value);
+                    }
+                    catch (Exception error) when (error is ExternalException or NotSupportedException or ArgumentException
+                        or InvalidOperationException or IOException or System.Runtime.Serialization.SerializationException)
+                    {
+                        // One unsupported delayed format must not discard the other formats available for rollback.
+                    }
                 }
 
             uint? writtenSequence = null;

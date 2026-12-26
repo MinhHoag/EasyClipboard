@@ -6,6 +6,24 @@ namespace EasyClipboard;
 // straight sides, then flaring out into the page edge from about 70% down.
 internal sealed class WrapTab : Control
 {
+    protected override AccessibleObject CreateAccessibilityInstance() => new TabAccessibility(this);
+    private sealed class TabAccessibility(WrapTab owner) : ControlAccessibleObject(owner)
+    {
+        public override AccessibleStates State => base.State | (owner.Active ? AccessibleStates.Selected : AccessibleStates.None);
+        public override string DefaultAction => "Open";
+        public override void DoDefaultAction() => owner.OnClick(EventArgs.Empty);
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+    {
+        if (Parent is null || keyData is not (Keys.Left or Keys.Right)) return base.ProcessCmdKey(ref msg, keyData);
+        var tabs = Parent.Controls.OfType<WrapTab>().Where(x => x.CanSelect).OrderBy(x => x.Left).ToList();
+        if (tabs.Count == 0) return false;
+        var next = tabs[(tabs.IndexOf(this) + tabs.Count + (keyData == Keys.Left ? -1 : 1)) % tabs.Count];
+        next.Focus();
+        if (!next.Active) next.OnClick(EventArgs.Empty);
+        return true;
+    }
     private bool _active;
     private bool _hover;
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -22,7 +40,7 @@ internal sealed class WrapTab : Control
     public bool Active
     {
         get => _active;
-        set { _active = value; AccessibleDescription = value ? "Selected" : null; Invalidate(); Grow(); }
+        set { _active = value; if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1); AccessibleDescription = value ? "Selected" : null; Invalidate(); Grow(); }
     }
 
     // Test: the active tab shows its name beside the icon, widening smoothly and pushing the others aside.

@@ -10,6 +10,16 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
+        if (args.Length == 0 && EventWaitHandle.TryOpenExisting(ActivationEvent, out var running))
+        {
+            using (running) running.Set();
+            return;
+        }
+        Run(args);
+    }
+
+    private static void Run(string[] args)
+    {
         Velopack.VelopackApp.Build().Run();
         ApplicationConfiguration.Initialize();
         var previewMode = args is ["--preview"] or ["--preview-light"];
@@ -99,9 +109,9 @@ internal static class Program
             }
             finally { listener.Unregister(null); current.Dispose(); }
         }
-        catch (Exception error)
+        catch (Exception)
         {
-            MessageBox.Show($"EasyClipboard could not start ({error.GetType().Name}). Check access to %LOCALAPPDATA%\\EasyClipboard. Your existing data has not been reset.", "EasyClipboard", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show("EasyClipboard could not start. Check access to %LOCALAPPDATA%\\EasyClipboard. Your existing data has not been reset.", "EasyClipboard", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         if (restart)
         {

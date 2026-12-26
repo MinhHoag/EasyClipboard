@@ -57,7 +57,13 @@ public sealed class HistoryBank
     public int UnreadableFiles { get { lock (_gate) return _unreadable.Count; } }
     public bool MaintenanceWarning { get; private set; }
 
-    public HistoryBank(string root)
+    private sealed record Summary(long Length, long Modified, DateTimeOffset ReceivedAt, string Label, bool Applied, bool IsImage);
+    private readonly Dictionary<Guid, Summary> _index = new();
+    private string IndexPath => Path.Combine(Root, "history.index");
+    internal Task Ready { get; }
+
+    public HistoryBank(string root) : this(root, false) { }
+    internal HistoryBank(string root, bool background)
     {
         Root = root;
         LocalFiles.CreatePrivateDirectory(root);
@@ -65,19 +71,59 @@ public sealed class HistoryBank
         var settings = Path.Combine(root, "preferences.json");
         Preferences = File.Exists(settings) ? System.Text.Json.JsonSerializer.Deserialize<Preferences>(File.ReadAllBytes(settings), LocalFiles.Json)! : new();
         Preferences.Validate();
+        if (background) Ready = Task.Run(LoadHistory);
+        else { LoadHistory(); Ready = Task.CompletedTask; }
+    }
+
+    private static bool CacheError(Exception e) => e is IOException or UnauthorizedAccessException
+        or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException;
+
+    private void LoadHistory()
+    {
+        Dictionary<Guid, Summary>? cache = null;
+        try { if (File.Exists(IndexPath)) cache = LocalFiles.LoadSecret<Dictionary<Guid, Summary>>(IndexPath); }
+        catch (Exception e) when (CacheError(e)) { } // Disposable cache. The protected clips are authoritative.
+        var changed = false;
         foreach (var file in Directory.EnumerateFiles(Folder, "*.dat"))
         {
             try
             {
+                var info = new FileInfo(file);
+                if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(file), "N", out var id) &&
+                    cache is not null && cache.TryGetValue(id, out var hit) && hit is { Label: not null } &&
+                    hit.Length == info.Length && hit.Modified == info.LastWriteTimeUtc.Ticks)
+                {
+                    _entries[id] = HistoryEntry.Create(id, hit.ReceivedAt, hit.IsImage ? null : hit.Label, hit.Applied);
+                    _index[id] = hit;
+                    continue;
+                }
+                changed = true;
                 var item = LocalFiles.LoadSecret<StoredSummary>(file);
                 if (item is null || !string.Equals(PathFor(item.Id), file, StringComparison.OrdinalIgnoreCase))
                     throw new System.Text.Json.JsonException();
-                _entries.Add(item.Id, HistoryEntry.Create(item.Id, item.ReceivedAt, item.Text, item.Applied));
+                Remember(info, HistoryEntry.Create(item.Id, item.ReceivedAt, item.Text, item.Applied));
             }
             catch (Exception error) when (error is IOException or System.Security.Cryptography.CryptographicException or System.Text.Json.JsonException)
             { _unreadable.Add(file); }
         }
         Prune();
+        if (changed || cache?.Count != _entries.Count) SaveIndex();
+    }
+
+    private void Remember(FileInfo info, HistoryEntry entry)
+    {
+        _entries[entry.Id] = entry;
+        _index[entry.Id] = new(info.Length, info.LastWriteTimeUtc.Ticks, entry.ReceivedAt, entry.Label, entry.Applied, entry.IsImage);
+    }
+
+    private void SaveIndex()
+    {
+        try
+        {
+            if (_index.Count == 0) File.Delete(IndexPath);
+            else LocalFiles.SaveSecret(IndexPath, _index);
+        }
+        catch (Exception e) when (CacheError(e)) { MaintenanceWarning = true; }
     }
     private string PathFor(Guid id) => Path.Combine(Folder, $"{id:N}.dat");
     public ClipItem? Find(Guid id)
@@ -90,7 +136,8 @@ public sealed class HistoryBank
         {
             var path = PathFor(item.Id);
             LocalFiles.SaveSecret(path, item);
-            _entries[item.Id] = HistoryEntry.Create(item.Id, item.ReceivedAt, item.Text, item.Applied);
+            Remember(new FileInfo(path), HistoryEntry.Create(item.Id, item.ReceivedAt, item.Text, item.Applied));
+            if (item.Applied) SaveIndex();
             _unreadable.Remove(path);
         }
     }
@@ -117,13 +164,16 @@ public sealed class HistoryBank
             return list.OrderByDescending(x => x.ReceivedAt).ToList();
         }
     }
-    public void Delete(Guid id)
+    public void Delete(Guid id) => Delete(id, true);
+    private void Delete(Guid id, bool updateIndex)
     {
         lock (_gate)
         {
             var path = PathFor(id);
             File.Delete(path);
             _entries.Remove(id);
+            _index.Remove(id);
+            if (updateIndex) SaveIndex();
             _unreadable.Remove(path);
         }
     }
@@ -150,9 +200,10 @@ public sealed class HistoryBank
                 var key = (item.ContentType, TextDigest(item.Text), TextDigest(item.Html),
                     item.Png is { } png ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(png)) : null);
                 if (seen.Add(key)) continue;
-                Delete(entry.Id);
+                Delete(entry.Id, false);
                 removed++;
             }
+            if (removed != 0) SaveIndex();
             return removed;
         }
     }
@@ -165,6 +216,8 @@ public sealed class HistoryBank
     {
         lock (_gate)
         {
+            File.Delete(IndexPath);
+            _index.Clear();
             foreach (var file in Directory.EnumerateFiles(Folder, "*.dat"))
             {
                 File.Delete(file);
@@ -187,7 +240,9 @@ public sealed class HistoryBank
     {
         lock (_gate)
         {
-            foreach (var id in OverLimits(Preferences, preserve)) Delete(id);
+            var expired = OverLimits(Preferences, preserve);
+            foreach (var id in expired) Delete(id, false);
+            if (expired.Count > 0) SaveIndex();
             foreach (var temporary in Directory.EnumerateFiles(Folder, "*.tmp")) File.Delete(temporary);
         }
     }
@@ -209,7 +264,7 @@ public sealed class HistoryBank
         foreach (var item in ListEntries(true))
         {
             var file = new FileInfo(PathFor(item.Id));
-            if (!file.Exists) { _entries.Remove(item.Id); continue; }
+            if (!file.Exists) { _entries.Remove(item.Id); _index.Remove(item.Id); continue; }
             bytes += file.Length;
             bytes += originals[item.Id].Where(original => original.Exists).Sum(original => original.Length);
             count++;

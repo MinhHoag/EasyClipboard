@@ -301,7 +301,26 @@ internal static class ReceiverChecks
         var newImage = oldImage with { Id = Guid.NewGuid(), ReceivedAt = oldImage.ReceivedAt.AddSeconds(1) };
         foreach (var item in new[] { oldText, newText, richText, pendingText, oldImage, newImage })
             cleanupHistory.Save(item);
+        var indexPath = Path.Combine(cleanupHistory.Root, "history.index");
         var reopenedCleanup = new HistoryBank(cleanupHistory.Root);
+        Check(File.Exists(indexPath) && reopenedCleanup.ListEntries().Count == 5 &&
+            reopenedCleanup.ListEntries().Count(x => x.IsImage) == 2, "encrypted history index preserves types and pending state");
+        File.WriteAllBytes(indexPath, [1, 2, 3]);
+        reopenedCleanup = new HistoryBank(cleanupHistory.Root);
+        Check(reopenedCleanup.ListEntries(true).Count == 6 && new FileInfo(indexPath).Length > 3,
+            "a damaged index rebuilds from protected clips");
+        var cached = new HistoryBank(cleanupHistory.Root);
+        Check(cached.ListEntries(true).SequenceEqual(reopenedCleanup.ListEntries(true)), "cached entries match rebuilt summaries");
+        var indexRoot = Path.Combine(root, "index-refresh");
+        var indexBank = new HistoryBank(indexRoot);
+        indexBank.Save(oldText);
+        var payloadPath = Path.Combine(indexRoot, "history", $"{oldText.Id:N}.dat");
+        LocalFiles.SaveSecret(payloadPath, oldText with { Text = "replacement clip with different length" });
+        Check(new HistoryBank(indexRoot).ListEntries().Single().Label == "replacement clip with different length",
+            "changed payload invalidates its cached summary");
+        File.Delete(payloadPath);
+        Check(new HistoryBank(indexRoot).ListEntries().Count == 0 && !File.Exists(Path.Combine(indexRoot, "history.index")),
+            "deleted payload removes the cached summary");
         Check(reopenedCleanup.ClearDuplicates() == 2 &&
             reopenedCleanup.ListEntries(true).Select(x => x.Id).ToHashSet()
                 .SetEquals([newText.Id, richText.Id, pendingText.Id, newImage.Id]) &&
@@ -363,6 +382,24 @@ internal static class ReceiverChecks
             Check((await home.PostAsJsonAsync("/v1/send-url", request)).StatusCode == HttpStatusCode.ServiceUnavailable,
                 "home HTTP rejects requests after selected interface disappears");
         }
+        var startupRoot = Directory.CreateDirectory(Path.Combine(root, "startup-visibility")).FullName;
+        var windowType = typeof(HistoryBank).Assembly.GetType("EasyClipboard.MainWindow", throwOnError: true)!;
+        var resolveStartup = windowType.GetMethod("ResolveStartupVisibility",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        (bool HiddenToTray, bool MinimizedToTaskbar) StartupMode(bool preview = false, bool demo = false, bool rebuilt = false) =>
+            ((bool, bool))resolveStartup.Invoke(null, [startupRoot, preview, demo, rebuilt])!;
+        Check(StartupMode() == (false, false), "first launch shows onboarding even with Start minimized enabled");
+        File.WriteAllBytes(Path.Combine(startupRoot, "tour-done"), []);
+        var retryDelay = windowType.GetMethod("RetrySeconds", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)!;
+        Check(Enumerable.Range(0, 8).Select(i => (int)retryDelay.Invoke(null, [i])!).SequenceEqual([3, 6, 12, 24, 48, 60, 60, 60]),
+            "Tailscale retry delay increases and caps at one minute");
+        Check(StartupMode() == (true, false), "start minimized is on by default and starts in tray when Close to tray is on");
+        Check(StartupMode(preview: true) == (false, false) && StartupMode(demo: true) == (false, false) && StartupMode(rebuilt: true) == (false, false),
+            "preview, demo, and rebuilt theme-switch launches never start minimized");
+        File.WriteAllBytes(Path.Combine(startupRoot, "close-to-tray-off"), []);
+        Check(StartupMode() == (false, true), "start minimized falls back to taskbar when Close to tray is off");
+        File.WriteAllBytes(Path.Combine(startupRoot, "start-minimized-off"), []);
+        Check(StartupMode() == (false, false), "turning off Start minimized opens the window normally");
         Console.WriteLine($"{passed} receiver checks passed. Clipboard sink is simulated; no live iPhone, AP, or Windows paste test was performed.");
     }
 
