@@ -98,6 +98,7 @@ internal static class Program
             Watch(current);
             _ = current.Handle;
             context.MainForm = current;
+            current.CheckOnLaunch();
             var listener = ThreadPool.RegisterWaitForSingleObject(activate,
                 (_, _) => current.RequestActivation(), null, Timeout.Infinite, executeOnlyOnce: false);
             try

@@ -28,9 +28,9 @@
 
 | Home (dark) | Home (light) |
 | --- | --- |
-| ![Home screen in dark mode with a cherry blossom edge](docs/images/home-dark.png) | ![Home screen in light mode with a photo preview](docs/images/home-light.png) |
+| ![Home screen in dark mode with searchable history](docs/images/home-dark.png) | ![Home screen in light mode with a photo preview](docs/images/home-light.png) |
 | **Calendar** | **Customize** |
-| ![Week calendar with copied items sorted by day](docs/images/calendar-light.png) | ![Customize page with edge styles](docs/images/customize-dark.png) |
+| ![Week calendar with copied items sorted by day](docs/images/calendar-light.png) | ![Customize page with theme and icon choices](docs/images/customize-dark.png) |
 
 <sub>Screenshots use sample data.</sub>
 
@@ -71,13 +71,19 @@ Follow the **[setup guide](docs/install.md)**. It walks you through each step wi
 </tr>
 </table>
 
-When you first open EasyClipboard, a short tour shows you where everything is. Rerun it any time from **Settings → Tour**.
+When you first open EasyClipboard, a short tour shows you where everything is. Rerun it any time from **Settings > About > Take the tour**.
 
-EasyClipboard checks for updates when it opens and asks before installing one.
+After the tour, EasyClipboard starts minimized by default. Open it again or double-click its tray icon. Right-click the icon to start, pause or stop receiving. **Settings > Windows** controls startup and tray behavior. Installed copies check for updates on launch and ask before downloading.
+
+## Find a clip
+
+Press **Ctrl+F** to search saved text and photo labels. Use **All**, **Images** or **Text** to narrow the results. **Enter** or **Down** in the search box selects the first match. In the list, **Enter** or **Ctrl+C** copies the selected clip, **Delete** removes it, and **Esc** clears the search. Clear the search before clearing history or removing duplicates.
+
+![Search results for a grocery list](docs/images/search-light.png)
 
 ## Privacy and security
 
-- History stays on your PC under `%LOCALAPPDATA%\EasyClipboard`, encrypted for your Windows account. Defaults: 30 days, 200 items, 256 MB (**Settings → EasyClipboard → History**).
+- History stays on your PC under `%LOCALAPPDATA%\EasyClipboard`, encrypted for your Windows account. Defaults: 30 days, 200 items, 256 MB (**Settings > Storage limit > Edit limits**).
 - Every transfer needs your **pairing key**. You can replace it any time in **Set up iPhone**; old Shortcuts then stop working until you run "First time Setup" again.
 - Receive only reads the PC clipboard when your Shortcut asks, and only while **Let iPhone get this PC's clipboard** is on in Settings.
 - Nothing is typed or pasted for you, and nothing watches your iPhone's clipboard.

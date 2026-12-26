@@ -146,6 +146,27 @@ public sealed class HistoryBank
         lock (_gate) return _entries.Values.Where(x => includePending || x.Applied).OrderByDescending(x => x.ReceivedAt).ToList();
     }
 
+    public List<HistoryEntry> Search(string query, CancellationToken token = default)
+    {
+        var entries = ListEntries();
+        query = query.Trim();
+        if (query.Length == 0) return entries;
+        entries.RemoveAll(entry =>
+        {
+            token.ThrowIfCancellationRequested();
+            if (entry.Label.Contains(query, StringComparison.OrdinalIgnoreCase)) return false;
+            // Only truncated text needs a second look. Never decode photos for search.
+            if (entry.IsImage || entry.Label.Length < 70) return true;
+            try
+            {
+                var text = LocalFiles.LoadSecret<StoredSummary>(PathFor(entry.Id)).Text;
+                return text?.Replace('\r', ' ').Replace('\n', ' ').Contains(query, StringComparison.OrdinalIgnoreCase) != true;
+            }
+            catch (Exception e) when (CacheError(e)) { return true; }
+        });
+        return entries;
+    }
+
     public List<ClipItem> List(bool includePending = false)
     {
         lock (_gate)

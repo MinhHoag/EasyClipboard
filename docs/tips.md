@@ -28,7 +28,3 @@ ECSend sends photos at a size that's quick to paste. For a full-size, sharp phot
 **PC → iPhone**
 
 Right-click the file in File Explorer and choose **Send with Tailscale**, then pick your iPhone. A notification appears on the phone, and the file opens in the **Files** app.
-
-> [!NOTE]
-> Screenshot to add: the "Send with Tailscale" right-click menu on Windows.
-<!-- SCREENSHOT: pc-send-with-tailscale.png -->

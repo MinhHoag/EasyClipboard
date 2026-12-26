@@ -208,6 +208,11 @@ internal sealed class HistoryList : ScrollableControl
         return point.Y >= 0 && row < _rows.Count && _rows[row].Entry >= 0 ? _entries[_rows[row].Entry] : null;
     }
 
+    public void SelectFirst()
+    {
+        if (_entries.Count > 0) Select(_entries[0].Id);
+    }
+
     public void Select(Guid id)
     {
         var index = _entries.FindIndex(entry => entry.Id == id);
@@ -229,7 +234,7 @@ internal sealed class HistoryList : ScrollableControl
     }
 
     protected override bool IsInputKey(Keys keyData) => (keyData & Keys.KeyCode) is
-        Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown || base.IsInputKey(keyData);
+        Keys.Enter or Keys.Up or Keys.Down or Keys.Home or Keys.End or Keys.PageUp or Keys.PageDown || base.IsInputKey(keyData);
 
     protected override void OnKeyDown(KeyEventArgs e)
     {

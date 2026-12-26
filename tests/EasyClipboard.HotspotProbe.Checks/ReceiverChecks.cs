@@ -311,6 +311,16 @@ internal static class ReceiverChecks
             "a damaged index rebuilds from protected clips");
         var cached = new HistoryBank(cleanupHistory.Root);
         Check(cached.ListEntries(true).SequenceEqual(reopenedCleanup.ListEntries(true)), "cached entries match rebuilt summaries");
+        var searchBank = new HistoryBank(Path.Combine(root, "search"));
+        searchBank.Save(oldText with { Text = new string('a', 90) + " Needle in the haystack" });
+        searchBank.Save(pendingText with { Text = "needle" });
+        searchBank.Save(oldImage);
+        searchBank = new HistoryBank(searchBank.Root);
+        Check(searchBank.Search("  NEEDLE  ").Single().Id == oldText.Id,
+            "search finds full saved text after reopening and excludes pending clips");
+        Check(searchBank.Search("photo").Single().Id == oldImage.Id &&
+            searchBank.Search("absent").Count == 0 && searchBank.Search(" ").Count == 2,
+            "search matches photo labels, handles no matches and clears to all visible clips");
         var indexRoot = Path.Combine(root, "index-refresh");
         var indexBank = new HistoryBank(indexRoot);
         indexBank.Save(oldText);

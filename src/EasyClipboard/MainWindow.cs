@@ -67,6 +67,10 @@ internal sealed class MainWindow : Form
     private readonly string _rememberDeveloperPath;
     private bool _developerUnlocked;
     private bool _checkingUpdates;
+    private readonly ToolStripMenuItem _trayUpdate = new("Check for updates") { Visible = false };
+    private readonly ToolStripMenuItem _trayReceive = new("Start receiving");
+    private readonly TextBox _search = new() { PlaceholderText = "Search history (Ctrl+F)", AccessibleName = "Search history", Dock = DockStyle.Top };
+    private CancellationTokenSource? _searchRequest;
     private readonly NotifyIcon _tray;
     private readonly Dictionary<string, Icon> _trayIcons = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Icon> _windowIcons = new(StringComparer.Ordinal);
@@ -343,8 +347,9 @@ internal sealed class MainWindow : Form
         _setup.SizeChanged += (_, _) => FitSetup();
         _setup.HandleCreated += (_, _) => FitSetup();
         var split = new SplitContainer { Dock = DockStyle.Fill, Size = Px(900, 350), SplitterDistance = Px(350), Margin = Padding.Empty };
-        var history = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Surface };
+        var history = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, BackColor = Surface };
         history.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        history.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         history.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         history.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         history.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -369,7 +374,22 @@ internal sealed class MainWindow : Form
             filters.Controls.Add(filter);
         }
         history.Controls.Add(filters, 0, 0);
-        history.Controls.Add(_items, 0, 1);
+        _search.BackColor = Surface;
+        _search.ForeColor = TextColor;
+        _search.TextChanged += (_, _) => RefreshHistory(updateCalendar: false);
+        _search.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape) _search.Clear();
+            else if (e.KeyCode is Keys.Down or Keys.Enter && _items.EntryCount > 0)
+            {
+                _items.Focus();
+                _items.SelectFirst();
+            }
+            else return;
+            e.SuppressKeyPress = true;
+        };
+        history.Controls.Add(_search, 0, 1);
+        history.Controls.Add(_items, 0, 2);
         // Item actions sit on the preview they act on: Copy Again far left, Delete far right.
         var copy = Button("Copy again", floating: true);
         copy.Click += async (_, _) => { if (_items.SelectedItem is HistoryEntry entry) await CopyEntryAsync(entry); };
@@ -402,6 +422,17 @@ internal sealed class MainWindow : Form
             }
             Guard(() => { _bank.Delete(entry.Id); RefreshHistory(); });
         }
+        _items.KeyDown += async (_, e) =>
+        {
+            if (e.KeyData == Keys.Escape) { _search.Clear(); e.SuppressKeyPress = true; return; }
+            if (_items.SelectedItem is not HistoryEntry entry) return;
+            if (e.KeyData == Keys.Delete) { e.SuppressKeyPress = true; DeleteEntry(entry); }
+            else if (e.KeyData == (Keys.Control | Keys.C) || e.KeyData == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                await CopyEntryAsync(entry);
+            }
+        };
         void UpdateItemActions() => copy.Enabled = delete.Enabled = _items.SelectedItem is not null;
         _items.SelectedIndexChanged += (_, _) => UpdateItemActions();
         UpdateItemActions();
@@ -488,7 +519,8 @@ internal sealed class MainWindow : Form
         };
         var clears = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true, Margin = Pad(0, 10, 0, 0) };
         clears.Controls.AddRange([duplicates, clear]);
-        history.Controls.Add(clears, 0, 2);
+        _search.TextChanged += (_, _) => clears.Enabled = string.IsNullOrWhiteSpace(_search.Text);
+        history.Controls.Add(clears, 0, 3);
 
         // Right-click an item: when it was saved, then Copy or Delete.
         var itemMenu = new ContextMenuStrip();
@@ -704,6 +736,15 @@ internal sealed class MainWindow : Form
         calendarTab.Click += (_, _) => ShowPage(calendarPage.Visible ? home : calendarPage);
         shopTab.Click += (_, _) => ShowPage(customizePage.Visible ? home : customizePage);
         homeTab.Click += (_, _) => ShowPage(home);
+        KeyPreview = true;
+        KeyDown += (_, e) =>
+        {
+            if (e.KeyData != (Keys.Control | Keys.F)) return;
+            ShowPage(home);
+            _search.Focus();
+            _search.SelectAll();
+            e.SuppressKeyPress = true;
+        };
         _calendar.VisibleChanged += (_, _) => { if (_calendar.Visible) _calendar.Preload(); };
         // Double-click a calendar card to see it full size in the home preview.
         _calendar.Activated += entry =>
@@ -712,6 +753,7 @@ internal sealed class MainWindow : Form
             SendMessage(body.Handle, WmSetRedraw, IntPtr.Zero, IntPtr.Zero);
             try
             {
+                _search.Clear();
                 all.Checked = true; // the entry must be in the list to preview it
                 _items.Select(entry.Id);
                 ShowPage(home);
@@ -751,7 +793,15 @@ internal sealed class MainWindow : Form
         menu.Items.Add("Open history", null, (_, _) => OpenWindow());
         _trayPause.CheckedChanged += (_, _) => _pause.Checked = _trayPause.Checked;
         _pause.CheckedChanged += (_, _) => _trayPause.Checked = _pause.Checked;
+        _trayReceive.Click += async (_, _) =>
+        {
+            if (_server is not null || _demoReceiving || _wantTailscale) await StopAsync();
+            else await StartAsync();
+        };
+        menu.Items.Add(_trayReceive);
         menu.Items.Add(_trayPause);
+        _trayUpdate.Click += async (_, _) => { OpenWindow(); await CheckForUpdateAsync(interactive: true); };
+        menu.Items.Add(_trayUpdate);
         if (!_preview)
         {
             var startup = new ToolStripMenuItem("Start with Windows");
@@ -820,8 +870,11 @@ internal sealed class MainWindow : Form
             try { await _bank.Ready; } catch (Exception) { } // Finish any migration before another process opens history.
             _tray.Dispose();
             _identity.Dispose();
-            _image.Image?.Dispose();
+            _searchRequest?.Cancel();
             _closed = true;
+            var currentImage = _image.Image;
+            _image.Image = null;
+            currentImage?.Dispose();
             Close();
         };
         RefreshInterfaces();
@@ -872,7 +925,6 @@ internal sealed class MainWindow : Form
         void RunShowExtras()
         {
             if ((!_preview || _demo) && !rebuilt && (tour || !File.Exists(tourDone))) BeginInvoke(_startTour);
-            if (!_preview && !rebuilt) BeginInvoke(async () => await CheckForUpdateAsync(interactive: false));
         }
         Shown += (_, _) => { if (!_deferShowExtras) RunShowExtras(); };
         if (_deferShowExtras)
@@ -981,6 +1033,7 @@ internal sealed class MainWindow : Form
     }
 
     internal void RequestActivation() => Ui(OpenWindow);
+    internal void CheckOnLaunch() => BeginInvoke(async () => await CheckForUpdateAsync(interactive: false));
 
     internal static (bool HiddenToTray, bool MinimizedToTaskbar) ResolveStartupVisibility(
         string root, bool preview, bool demo, bool rebuilt)
@@ -1949,7 +2002,12 @@ internal sealed class MainWindow : Form
     // report shows results in place (Settings); without it an interactive check uses message boxes.
     private async Task CheckForUpdateAsync(bool interactive, Form? owner = null, Action<string>? report = null)
     {
-        if (_checkingUpdates) return;
+        if (_quitting || _preview) return;
+        if (_checkingUpdates)
+        {
+            report?.Invoke("Checking for updates. Try again in a moment.");
+            return;
+        }
         _checkingUpdates = true;
         void Say(string message)
         {
@@ -1978,9 +2036,18 @@ internal sealed class MainWindow : Form
             }
             var update = await manager.CheckForUpdatesAsync();
             if (_quitting || IsDisposed) return;
+            _trayUpdate.Visible = false;
             if (update is null)
             {
                 Say("You're up to date.");
+                return;
+            }
+            if (!interactive && (!Visible || WindowState == FormWindowState.Minimized))
+            {
+                _trayUpdate.Text = $"Update to {update.TargetFullRelease.Version}...";
+                _trayUpdate.Visible = true;
+                _tray.ShowBalloonTip(6000, "EasyClipboard update available",
+                    "Right-click the tray icon to review the update.", ToolTipIcon.Info);
                 return;
             }
             if (!Confirm($"Update to version {update.TargetFullRelease.Version}?", "EasyClipboard downloads it, then restarts.", "Update and restart", owner, destructive: false))
@@ -2256,6 +2323,9 @@ internal sealed class MainWindow : Form
         var paused = running && _pause.Checked;
         _start.Enabled = _bank.Ready.IsCompletedSuccessfully && !busy && (running || _demo || !TailscaleMode || _interfaces.Items.Count > 0);
         _stop.Enabled = !busy && (running || _wantTailscale);
+        _trayReceive.Text = running || _wantTailscale ? "Stop receiving" : "Start receiving";
+        _trayReceive.Enabled = !busy && _bank.Ready.IsCompletedSuccessfully &&
+            (running || _wantTailscale || TailscaleMode || !HomeMode || _interfaces.SelectedItem is not null);
         SetIcon(_start, CreateReceiverIcon(running && !paused ? 'z' : 'p', !_start.Enabled ? DisabledText : running && !paused ? PauseColor : StartColor));
         SetIcon(_stop, CreateReceiverIcon('s', _stop.Enabled ? StopColor : DisabledText));
         _start.AccessibleName = !running ? HomeMode ? "Start receiving" : "Start hotspot" : paused ? "Resume receiving" : "Pause receiving";
@@ -2527,11 +2597,28 @@ internal sealed class MainWindow : Form
         return new Bitmap(stream);
     }
 
-    private void RefreshHistory()
+    private async void RefreshHistory(bool updateCalendar = true)
     {
-        if (!_bank.Ready.IsCompletedSuccessfully) return;
+        if (!_bank.Ready.IsCompletedSuccessfully || _quitting) return;
+        _searchRequest?.Cancel();
         var entries = _bank.ListEntries();
-        _calendar.SetEntries([.. entries]);
+        if (updateCalendar) _calendar.SetEntries([.. entries]);
+        var query = _search.Text.Trim();
+        if (query.Length > 0)
+        {
+            using var request = new CancellationTokenSource();
+            _searchRequest = request;
+            _items.SetEntries([]);
+            _text.Text = "Searching history...";
+            try
+            {
+                await Task.Delay(150, request.Token);
+                entries = await Task.Run(() => _bank.Search(query, request.Token), request.Token);
+                if (request.IsCancellationRequested || _quitting || IsDisposed) return;
+            }
+            catch (OperationCanceledException) { return; }
+            finally { if (_searchRequest == request) _searchRequest = null; }
+        }
         if (_imagesOnly.Checked) entries.RemoveAll(entry => !entry.IsImage);
         if (_textOnly.Checked) entries.RemoveAll(entry => entry.IsImage);
         _refreshingHistory = true;
@@ -2558,6 +2645,7 @@ internal sealed class MainWindow : Form
         _image.Visible = false;
         _text.Visible = true;
         _text.Text = !_bank.Ready.IsCompletedSuccessfully ? "Loading saved clips..." :
+            _items.EntryCount == 0 && _search.Text.Trim().Length > 0 ? "No matches. Try another search or press Esc to clear." :
             _items.EntryCount == 0 ? "No clips here yet. Try another filter or send a clip from your iPhone." :
             _closeToTray ? "Select a saved entry. Closing the window keeps the app in the tray." : "Select a saved entry.";
         _previewInfo.Visible = entry is not null;

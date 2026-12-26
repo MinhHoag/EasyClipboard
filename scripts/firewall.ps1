@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('Enable', 'Disable')][string]$Action,
     [Parameter(Mandatory)][Guid]$InterfaceId,
     [ValidateSet('Home', 'Hotspot', 'Tailscale')][string]$NetworkMode = 'Home',
-    [ValidateSet('Http', 'Https')][string]$Transport = 'Http'
+    [ValidateSet('Http', 'Https')][string]$Transport = 'Http',
+    [string]$ApplicationPath
 )
 $ErrorActionPreference = 'Stop'
 $ruleName = 'EasyClipboard-Receiver-' + $InterfaceId.ToString('D')
@@ -18,7 +19,7 @@ if ($Action -eq 'Disable') {
 }
 $adapter = Get-NetAdapter -IncludeHidden | Where-Object { $_.InterfaceGuid -eq $InterfaceId }
 if (-not $adapter -or $adapter.Status -ne 'Up') {
-    throw 'Select an active adapter using the interface ID from EasyClipboard.'
+    throw 'Choose the active interface GUID from Get-NetAdapter -IncludeHidden.'
 }
 $isDirect = $adapter.InterfaceDescription -like '*Wi-Fi Direct*'
 $isTailscale = $adapter.InterfaceDescription -like '*Tailscale*' -or $adapter.Name -like '*Tailscale*'
@@ -51,7 +52,12 @@ if ($NetworkMode -eq 'Tailscale') {
 }
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $application = Join-Path $projectRoot 'src\EasyClipboard\bin\Release\net10.0-windows10.0.22621.0\EasyClipboard.exe'
-if (-not (Test-Path -LiteralPath $application)) { throw 'Build EasyClipboard before creating its firewall rule.' }
+if ($ApplicationPath) { $application = $ApplicationPath }
+if (-not (Test-Path -LiteralPath $application -PathType Leaf) -or
+    (Split-Path -Leaf $application) -ne 'EasyClipboard.exe') {
+    throw 'Supply -ApplicationPath with the full path to EasyClipboard.exe.'
+}
+$application = (Get-Item -LiteralPath $application).FullName
 if ($existing) { $existing | Remove-NetFirewallRule }
 $ports = if ($Transport -eq 'Http') { @(47831) } else { @(47831, 47832) }
 New-NetFirewallRule -Name $ruleName -DisplayName 'EasyClipboard local receiver' -Group $ruleGroup `

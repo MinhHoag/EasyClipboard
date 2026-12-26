@@ -14,11 +14,18 @@ The Shortcut targets the laptop. The phone's own IP does not go in that URL. Pai
 
 ## Scoped Windows firewall rule
 
-If Safari cannot connect, stop receiving, unlock developer mode from the settings gear and start receiving again in Tailscale mode. The setup panel then shows the **Firewall interface ID**. In an Administrator PowerShell opened to the project folder:
+If Safari cannot connect, verify that both devices are connected to Tailscale and that EasyClipboard says **Active**. Open PowerShell in the project folder as administrator. Find the connected Tailscale adapter and the running receiver.
 
-```powershell
-.\scripts\firewall.ps1 -Action Enable -NetworkMode Tailscale -InterfaceId 'THE-TAILSCALE-INTERFACE-GUID-FROM-THE-APP'
-```
+~~~powershell
+Get-NetAdapter -IncludeHidden | Where-Object Status -eq Up | Select-Object Name, InterfaceDescription, InterfaceGuid
+Get-Process EasyClipboard | Select-Object Path
+~~~
+
+Check that the path belongs to the copy you use. Replace both placeholders below with the displayed values. The helper is in the [source repository](../scripts/firewall.ps1).
+
+~~~powershell
+.\scripts\firewall.ps1 -Action Enable -NetworkMode Tailscale -InterfaceId 'TAILSCALE-INTERFACE-GUID' -ApplicationPath 'FULL-PATH-TO-EasyClipboard.exe'
+~~~
 
 This rule allows TCP 47831 only for the receiver executable, the Tailscale interface, its local address, and remote addresses in `100.64.0.0/10`. It uses all Windows network profiles because the virtual interface may be classified Public, while the other filters keep it off ordinary Wi-Fi/Ethernet interfaces. The pairing key and Tailscale access controls still apply. It does not open router ports or publish the receiver to the internet.
 
@@ -28,7 +35,7 @@ To remove it:
 .\scripts\firewall.ps1 -Action Disable -InterfaceId 'THE-SAME-TAILSCALE-INTERFACE-GUID'
 ```
 
-The helper is supplied and syntax-checked; no live firewall rule was changed during implementation. Existing home-network rules are separate. The default source launchers match the executable path used by this helper; a different publish location or launching the DLL via dotnet requires a correspondingly scoped executable path.
+If you move the portable app or change the receiver address, run Enable again with the updated path and adapter. Existing home-network rules are separate.
 
 ## Daily use and limits
 

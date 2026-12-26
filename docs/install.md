@@ -20,7 +20,15 @@ Each step says where it happens: **On your PC**, **On your iPhone**, or both. On
 
 <p align="center"><img src="images/guide/pc-install-easyclipboard.svg" width="620" alt="The latest release page with the Setup file highlighted under Assets"></p>
 
-EasyClipboard checks for updates each time it opens and asks before installing one.
+The first launch shows a short tour. After that, **Settings > Windows > Start minimized** is on by default. Double-click the tray icon or launch EasyClipboard again to open the window. Turn off **Close to tray** to start minimized on the taskbar instead.
+
+**Start with Windows** is separate. Turn it on to start receiving when you sign in. If Tailscale is still connecting, EasyClipboard retries automatically. Right-click the tray icon to start, pause or stop receiving. Stop also cancels a pending retry.
+
+![Windows startup options in Settings](images/settings-dark.png)
+
+Installed copies check for updates at launch, even when minimized. If an update is available in the background, right-click the tray icon to review it. Downloads and restarts require confirmation. You can also use **Settings > Updates > Check now**.
+
+**Upgrading from 0.2.16** uses the existing Windows profile, pairing and history limits. The first launch builds an encrypted history index. Keep the app open while clips load. For a portable upgrade, quit the old copy from the tray, extract the new ZIP into a fresh folder and run EasyClipboard.exe. If you moved it, turn Start with Windows off and back on to update the shortcut.
 
 ## Step 2. Install Tailscale on your PC
 
@@ -69,9 +77,9 @@ For each one: scan the code or tap its name, then tap **Add Shortcut**.
 
 **On your PC, then your iPhone.**
 
-**On your PC:** in EasyClipboard, pick your **Tailscale** address (1), press **play** (2), then click **Set up iPhone** (3). The dot under the name turns green.
+**On your PC:** in EasyClipboard, pick your **Tailscale** address, press **Start receiving** (the play icon), then click **Set up iPhone**. The status should say **Active**. The example below shows where the controls are before you connect.
 
-<p align="center"><img src="images/guide/pc-easyclipboard-setup.png" width="780" alt="EasyClipboard with the Tailscale address, the play button and Set up iPhone marked 1 to 3"></p>
+<p align="center"><img src="images/home-light.png" width="780" alt="EasyClipboard Home with the network selector, play button and Set up iPhone"></p>
 
 The **Set up your iPhone** window shows a QR code. **On your iPhone**, run **First time Setup** and scan it.
 
@@ -242,9 +250,6 @@ ECSend sends photos at a size that's quick to paste. For a full-size, sharp phot
 
 Right-click the file in File Explorer and choose **Send with Tailscale**, then pick your iPhone. A notification appears on the phone, and the file opens in the **Files** app.
 
-> [!NOTE]
-> Screenshot to add: the "Send with Tailscale" right-click menu on Windows.
-<!-- SCREENSHOT: pc-send-with-tailscale.png -->
 
 [settings]: https://www.icloud.com/shortcuts/d55a4ed64f664e96a8125cb40915aaa5
 [push]: https://www.icloud.com/shortcuts/69ad80f3be29405185001dcbfccc93ec

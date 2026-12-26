@@ -78,4 +78,4 @@ For a framework-dependent release:
 dotnet publish src\EasyClipboard\EasyClipboard.csproj -c Release -r win-x64 --self-contained false -o artifacts\win-x64
 ```
 
-The target machine needs .NET 10 Desktop and ASP.NET Core runtimes. Publishing changes the executable path; update the scoped firewall rule accordingly. This is a documented command, not a tested release package. Review [dependencies.md](dependencies.md) before redistribution. There is no installer, signing, autostart setup, public repository, or chosen license yet.
+The target machine needs .NET 10 Desktop and ASP.NET Core runtimes. Publishing changes the executable path; update the scoped firewall rule accordingly. For distribution, scripts/package.ps1 builds a self-contained x64 installer and portable ZIP with Velopack. Installed copies check the configured release feed at launch. The optional Windows startup shortcut launches the receiver with --start-receiving. See [dependencies.md](dependencies.md) and the [MIT license](../LICENSE).
